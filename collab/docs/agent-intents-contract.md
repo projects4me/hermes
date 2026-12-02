@@ -1,0 +1,502 @@
+# Collab server contract: agent intents, editor schema, versions
+
+Status: **proposed**, not built. This is the contract for ADRs D-027 (intent API), D-028 (versions and restore)
+and D-029 (shared editor schema) in `../../docs/architecture/decisions.md`, and Gaia Docs D-006 to D-008. It
+extends what is built today (`../README.md`: document names, Gaia token access, the access endpoint, client
+messages and limits; `../src/schema.js`: the editor schema) and follows the Clio PoC (`Pr4M/clio`: a gate that
+decides, a writer that streams into its own block, accept and reject by a person).
+
+Parties: the **collab server** (this folder), **Prometheus** (the Docs editor), the **agent** (Clio in Ares, or any
+agent Ares runs) and **Gaia** (authority on access, storage of `Doccontent`, `Docversion` and `Docassist`).
+
+Words used below:
+
+- **Block**: a top-level node of the editor fragment `default`, or a direct child of a proposed block (§2.3).
+- **Accepted view** of a block: its content as if every pending suggestion in it were rejected: text marked
+  `suggestionInsert` left out, text marked `suggestionDelete` kept, proposed blocks of op `insert` left out and of
+  op `delete` unwrapped.
+- **Person**: a browser connection of a user (today's Hocuspocus clients). **Agent session**: one intent
+  connection (§1).
+
+---
+
+## Part 1 — Intent API (D-027)
+
+### 1.1 Connection
+
+An agent opens a WebSocket to the collab server's port at path **`/intents`** (the Hocuspocus document path is
+unchanged). Frames are JSON text, one message per frame. Binary frames are refused (close `4400`). `/intents`
+refuses any request that carries an `Origin` header (403): agents send none, so a browser can never open an agent
+session.
+
+The first frame must be `hello`, within 5 s of the upgrade, else close `4401 hello timeout`:
+
+```json
+{"type": "hello", "protocolVersion": 1, "schemaVersion": 1,
+ "docId": "<Gaia Doc id>", "requestId": "<Gaia Docassist id>", "token": "<bearer token>"}
+```
+
+The token travels in the first frame, not in the URL, so it never reaches access logs. It is never logged.
+
+### 1.2 Authentication: who the agent is and who it acts for
+
+- **Service identity.** The token is the agent's own Gaia token: the token of the agent user, obtained by Ares
+  through the agent-delegation grant (Gaia RBAC D-067, a runtime acting as the agent) or by the agent's own client
+  credentials. The collab server never holds a service account of its own for content (Gaia Docs D-003).
+- **Acting for a user.** The user comes from Gaia, never from the agent: `requestId` names the `Docassist` row
+  Gaia created when the person asked for help (Gaia Docs D-008). That row's `requestedBy` is the user the agent acts
+  for (`actedFor`).
+
+On `hello` the server calls Gaia with the agent's token, as for a person (README "Access"):
+
+1. `GET /api/v1/user/me?include=aclPermissions`: the token must be valid and the agent user must have an allowed
+   `doc.get`.
+2. `GET /api/v1/doc/<docId>`: 401, 403 or 404 refuse. A `locked` doc refuses (`doc_locked`).
+3. `GET /api/v1/docassist/<requestId>`: it must exist, have `docId` equal to `docId`, name this agent user as its
+   agent, and be in an open state (not finished, failed or cancelled). Otherwise `request_mismatch`.
+
+It then checks, in the server:
+
+4. `protocolVersion` is `1` and `schemaVersion` equals the server's (§2.4), else `protocol_version` /
+   `schema_version`.
+5. At least one person with write access is connected to `doc:<docId>`. Suggestions are saved like any edit, with
+   a connected person's token (Gaia Docs D-003, D-007); without one there is nobody to save them, so the session is
+   refused with `no_writer`. (Unattended agents on closed docs are out of scope.)
+6. Fewer than `COLLAB_AGENT_SESSIONS_PER_DOC` agent sessions are open on the doc, and none for the same
+   `requestId` (`too_many_sessions`).
+
+A refusal is an `error` frame (§1.9) followed by a close (`4401` for authentication, `4403` for access and
+`request_mismatch`, `4409` for versions, `4429` for session limits). On success:
+
+```json
+{"type": "ready", "sessionId": "<server id>", "actedFor": "<user id>", "checkpointVersionId": "<Docversion id>",
+ "limits": {"maxFrameBytes": 262144, "maxChangesPerPropose": 50, "maxStreamUpdatesPerSecond": 10,
+            "leaseEdits": 5, "maxOpenSuggestions": 20, "maxOpenNotes": 100, "maxOpenStreams": 2,
+            "maxLeases": 5}}
+```
+
+followed by a `snapshot` (§1.7). `checkpointVersionId` is the version the server took (or reused) before sending
+`ready` (§3.1). A checkpoint that cannot be saved refuses the `hello` with `checkpoint_failed` and close `4503`.
+
+**While connected.** Agent sessions take part in the access re-check of ADR D-023: when Gaia calls
+`POST /internal/docs/<docId>/access`, each agent session is re-checked with its own token (steps 1 to 3). A refusal,
+a `locked` doc or a `deleted` doc ends the session (`stopped` with that reason, then close). When the last person
+with write access leaves, open streams end (`no_writer`) and the session stays open, read-only, until a writer
+returns; `propose`, `stream.start` and `note` are refused with `no_writer` meanwhile.
+
+### 1.3 Requests and replies
+
+Every message the agent sends after `hello` carries a `ref` (a string the agent chooses, unique within the
+session). The server answers each with exactly one `ok` or `error` carrying the same `ref`:
+
+```json
+{"type": "ok", "ref": "p1", "suggestionIds": ["s_…"], "blockIds": ["k3m…"]}
+```
+
+Server-initiated messages (`snapshot`, `changes`, `suggestion`, `lease.ended`, `stopped`) carry no `ref`.
+
+### 1.4 Read-set hash
+
+Every write (`propose`, `stream.start`, `note`, `lease`) carries a **read set**: the blocks the agent based it
+on, each with the hash it read.
+
+```json
+"readSet": [{"blockId": "k3m9x0a1b2c4", "hash": "9f2c…"}, {"blockId": "p0q8…", "hash": "41aa…"}]
+```
+
+- **What is hashed.** The block's **accepted view**, as ProseMirror JSON without the `blockId` attributes of the
+  block and its children, serialized with keys sorted and no whitespace, hashed with SHA-256, hex lower case.
+  Pending suggestions do not count, so an agent's own suggestions (and other agents') never make its read set
+  stale; this is the Clio rule that the agent never reacts to its own text.
+- **Who computes it.** The server, in the `snapshot` and `changes` it sends (§1.7). The agent copies the hash; it
+  never computes one.
+- **When it is checked.** When the server receives `propose`, `stream.start`, `note` and `lease`, before
+  anything is applied. Not on `stream.update`: a stream is protected by its lease (§1.6), so a person who keeps
+  typing in the paragraph that triggered the stream does not cut it off. The agent sees those edits in `changes`
+  and may `stream.cancel` and start again (Clio's revise).
+- **Mismatch.** Any listed block that no longer exists or whose hash differs refuses the whole message with
+  `stale`, `details.changed: [blockId…]`; nothing is applied. Every block a write targets (anchor, replaced range,
+  noted block) must be in its read set, else `bad_message`.
+- **Order of checks.** The server checks a write in this order and replies with the first failure only:
+  1. message shape and limits (`bad_message`, `too_large`, `rate_limited`);
+  2. every target is in the read set (`bad_message`);
+  3. every read-set block exists and its hash matches (`stale`; a missing block is `stale`, not `unknown_block`);
+  4. every target exists (`unknown_block`, for a `leaseId`/`streamId` `not_found`);
+  5. content is valid (`invalid_content`);
+  6. no target is inside a pending suggestion (`conflict`), or leased by another session (`lease_conflict`);
+  7. pending limits (`too_many_pending`).
+
+  Because step 2 runs before step 4, `unknown_block` only occurs for targets of `stream.update` and other messages
+  that carry no read set.
+
+### 1.5 Messages
+
+#### `propose` — a suggested change, applied at once
+
+```json
+{"type": "propose", "ref": "p1", "readSet": [...], "reason": "Adds the fields the overview names",
+ "changes": [
+   {"op": "insertBlocks", "after": "k3m9x0a1b2c4", "content": [<ProseMirror block nodes>]},
+   {"op": "replaceText", "blockId": "p0q8…", "from": 12, "to": 19, "text": "deletedAt"},
+   {"op": "deleteBlocks", "blockIds": ["z1…", "z2…"]},
+   {"op": "replaceBlocks", "blockIds": ["z3…"], "content": [<ProseMirror block nodes>]}
+ ]}
+```
+
+| `op` | Fields | Applied as |
+|---|---|---|
+| `insertBlocks` | `after` (block id, or `null` for the start of the doc), `content` | One proposed block, op `insert`, holding `content` |
+| `replaceText` | `blockId`, `from`, `to`, `text` | `suggestionDelete` on the range, `suggestionInsert` of `text` right after it. `from`/`to` are offsets into the block's accepted-view plain text (the `text` of §1.7), `0 ≤ from ≤ to`; `from = to` is a pure insert, empty `text` a pure delete. The block must be a textblock (paragraph, heading, code block) and hold no pending suggestion mark, else `conflict`, so accepted-view offsets equal document offsets |
+| `deleteBlocks` | `blockIds` (consecutive, same parent) | One proposed block, op `delete`, wrapping those blocks unchanged |
+| `replaceBlocks` | `blockIds` (consecutive, same parent), `content` | A `delete` proposed block wrapping them followed by an `insert` proposed block with `content`, both with the same suggestion id |
+
+- Each change gets its own suggestion id (server-made, returned in `ok.suggestionIds` in order), so a person can
+  accept them one by one. The whole `propose` is applied in one Yjs transaction: all changes or none.
+- `content` is a list of ProseMirror JSON block nodes valid in the schema of §2. It must not contain
+  `blockId` attributes, suggestion marks or proposed blocks: the server assigns ids and marks. Invalid content is
+  `invalid_content` with the schema error in `details`.
+- A change may not touch a block inside another pending suggestion (a proposed block, or text already marked):
+  `conflict`, `details.suggestionId`. An agent never changes accepted content directly (D-027).
+- `reason` (optional, ≤ 500 characters) is stored on every suggestion of the message.
+
+#### `stream` — a proposal written out as it is generated
+
+```json
+{"type": "stream.start",  "ref": "s1", "streamId": "w1", "readSet": [...], "after": "k3m9x0a1b2c4", "reason": "Fields table"}
+{"type": "stream.update", "ref": "s2", "streamId": "w1", "content": [<ProseMirror block nodes so far>]}
+{"type": "stream.end",    "ref": "s3", "streamId": "w1", "content": [<final nodes>]}
+{"type": "stream.cancel", "ref": "s4", "streamId": "w1"}
+```
+
+- `stream.start` checks the read set, inserts an empty proposed block (op `insert`, `streaming: true`) after
+  `after`, takes a lease on it (§1.6) and answers `ok` with its `suggestionIds: [id]` and `blockIds: [id]`.
+- `stream.update` **replaces** the proposed block's whole content with `content` (the agent renders what it has
+  so far, Clio's model). Replacing, not appending, keeps a lost or coalesced update harmless. The server applies
+  at most one update per `COLLAB_STREAM_APPLY_MS` (100 ms) per stream: when updates arrive faster, it applies the
+  latest and answers the skipped ones `ok` with `coalesced: true`. An update over
+  `maxStreamUpdatesPerSecond` is `rate_limited`.
+- `stream.end` applies the final content (optional; without it the last update stands) and sets
+  `streaming: false`. A stream ended with empty content is removed.
+- `stream.cancel` removes the proposed block. So does the end of the session, the lease ending (§1.6) or the
+  person rejecting it: the agent then gets `suggestion` with `state: "rejected"` (or `lease.ended`) and must stop
+  writing; further updates are `not_found`.
+- At most 2 streams are open per session (`too_many_pending`).
+
+#### `note` — a review note on a block
+
+```json
+{"type": "note", "ref": "n1", "readSet": [...], "blockId": "p0q8…", "text": "This contradicts the Access section.",
+ "quote": {"from": 4, "to": 31}, "severity": "warning"}
+```
+
+- Stored in the Y.Map `notes` of the Y.Doc (saved with the state, not rendered into `html`), keyed by a
+  server-made note id:
+  `{id, blockId, text, quote, severity, state: "open", source: "agent", authorId, actedFor, requestId, createdAt}`.
+- `text` ≤ 2,000 characters; `quote` (optional) is a plain-text range of the block as in `replaceText`;
+  `severity` is `info` (default) or `warning`.
+- A person resolves (`state: "resolved"`) or dismisses (`state: "dismissed"`) a note in the editor; the agent sees
+  that in `changes`. A note whose block is deleted is kept with `state: "orphaned"` until a person clears it.
+
+#### `stop` — end the agent's work on the doc
+
+```json
+{"type": "stop", "ref": "x1", "reason": "done"}
+```
+
+`reason` is `done`, `cancelled` or `failed`. The server removes open streams, releases the session's leases,
+answers `ok`, sends `stopped` and closes with `1000`. Suggestions and notes already applied stay for a person to
+decide. Closing the socket without `stop` does the same (reason `disconnected`).
+
+### 1.6 Leases
+
+A lease reserves a **region** for one agent session: a list of block ids (and, for a stream, its proposed block).
+
+```json
+{"type": "lease",         "ref": "l1", "readSet": [...], "blockIds": ["p0q8…", "p0q9…"]}
+{"type": "lease.release", "ref": "l2", "leaseId": "<id from ok>"}
+```
+
+- **Granted** when the read set matches, every block in `blockIds` is in it, and no other agent session holds a
+  lease on any of them (`lease_conflict`, `details.heldBy: sessionId`). `ok` returns `leaseId` and `editsLeft`.
+  `stream.start` takes one on its proposed block without asking.
+- **Effect.** While it lasts, other agent sessions' writes that target a leased block are refused with
+  `lease_conflict`. People are never blocked by a lease.
+- **Counted in observed edits, not time.** Each Yjs update from a person's connection that changes the accepted
+  view of a leased block counts one edit (one update touching several leased blocks counts once). After
+  `COLLAB_LEASE_EDITS` edits (default 5) the lease ends. A slow agent or a slow network therefore keeps its lease
+  as long as people leave the region alone. Edits outside the region, agent edits and suggestion decisions do not
+  count.
+- **Ends** on `lease.release`, after the edit count, when every leased block is deleted, on `stop`, when the
+  session closes, and when a restore (§3.2) removes a leased block. The server sends
+  `{"type": "lease.ended", "leaseId": "…", "reason": "released|edits|deleted|stopped|restored"}`; a stream holding
+  the lease is removed (reason other than `released`).
+- At most 5 leases per session.
+
+### 1.7 Change feed
+
+The agent reads the doc only through the feed.
+
+**`snapshot`**, after `ready` and whenever the server resyncs the session:
+
+```json
+{"type": "snapshot", "seq": 0, "schemaVersion": 1,
+ "blocks": [{"blockId": "k3m…", "hash": "9f2c…", "type": "paragraph", "text": "Contacts are…",
+             "node": {<ProseMirror JSON, accepted view>}, "parentId": null}],
+ "suggestions": [{"id": "s_…", "kind": "proposedBlock|insert|delete", "blockIds": ["…"], "source": "agent",
+                  "authorId": "…", "requestId": "…", "streaming": false}],
+ "notes": [{<note>}]}
+```
+
+`blocks` are in document order; `text` is the plain text of the accepted view (block nodes separated by `\n`), the
+base of `replaceText` and `quote` offsets; `parentId` is set for the children of a proposed block. Pending
+suggestions are listed separately, so the agent can see what is already proposed (Clio's "no duplicate, at most N
+pending" check).
+
+**`changes`**, coalesced, at most one per `COLLAB_FEED_INTERVAL_MS` (250 ms) per session:
+
+```json
+{"type": "changes", "seq": 7, "origin": ["person", "self"],
+ "blocks": [{"op": "upsert", "blockId": "…", "after": "<previous block id or null>", "hash": "…", "type": "…",
+             "text": "…", "node": {…}, "parentId": null},
+            {"op": "delete", "blockId": "…"}],
+ "suggestions": [{"op": "upsert", …}, {"op": "delete", "id": "s_…"}],
+ "notes": [{"op": "upsert", …}]}
+```
+
+- `seq` grows by one per message. `origin` lists who caused the changes in the batch: `person`, `self` (this
+  session), `agent` (another session), `restore`.
+- A block appears when its accepted view or its position changed. Changes inside a pending suggestion only change
+  the `suggestions` list.
+- **Backpressure.** When more than `COLLAB_FEED_BUFFER_BYTES` (1 MB) of feed is waiting to be sent to a session
+  (a slow agent), the server drops the queued `changes` and sends a fresh `snapshot` with the next `seq`.
+
+**`suggestion`**, when a person decides one of this session's suggestions (§2.3):
+
+```json
+{"type": "suggestion", "id": "s_…", "state": "accepted|rejected", "by": "<user id>"}
+```
+
+### 1.8 Attribution
+
+Every suggestion mark and proposed block the server writes carries, in the attributes of §2.2 (all set by the
+server; the agent sets only `reason`):
+
+| Attribute | Value |
+|---|---|
+| `id` | Suggestion id, `s_` + 12 characters `[0-9a-z]`, unique in the doc; shared by every mark and node of one change |
+| `source` | `agent` (`human` is reserved for a person's suggestion mode) |
+| `authorId` | The agent user's id (from `user/me` of the agent's token) |
+| `actedFor` | `Docassist.requestedBy` |
+| `requestId` | The `Docassist` id |
+| `reason` | From the message, ≤ 500 characters, or null |
+| `createdAt` | Server time, ISO 8601 UTC |
+
+Notes carry the same fields (§1.5). The Yjs transactions the server makes carry origin `agent:<sessionId>`, so
+saves and the feed can tell them apart. An accepted suggestion becomes ordinary content saved with the accepting
+person's token (Gaia Docs D-007); the attributes go with the marks, so `html` keeps who proposed what only until
+it is accepted. The long-term record is `Docassist`.
+
+### 1.9 Errors
+
+```json
+{"type": "error", "ref": "p1", "code": "stale", "message": "Blocks changed since read", "details": {"changed": ["p0q8…"]}}
+```
+
+| `code` | When | Closes |
+|---|---|---|
+| `bad_message` | Not JSON, unknown `type`, missing or wrong field, target not in read set | no (`4400` before `ready`) |
+| `protocol_version` / `schema_version` | `hello` versions differ from the server's | `4409` |
+| `unauthenticated` | Token refused by Gaia, or no `hello` in 5 s | `4401` |
+| `forbidden` | No `doc.get`, doc not visible, or access lost on re-check | `4403` |
+| `request_mismatch` | `Docassist` missing, for another doc or agent, or closed | `4403` |
+| `doc_locked` | Doc locked (at `hello`, or on re-check) | `4403` |
+| `no_writer` | No person with write access connected | at `hello` only |
+| `too_many_sessions` | Session limit per doc, or a session for this `requestId` exists | `4429` |
+| `stale` | Read-set mismatch; `details.changed` | no |
+| `unknown_block` | A target block id does not exist | no |
+| `conflict` | Target inside a pending suggestion; `details.suggestionId` | no |
+| `lease_conflict` | Target leased by another session; `details.heldBy` | no |
+| `invalid_content` | `content` not valid in the schema, or contains ids, marks or proposed blocks | no |
+| `too_large` | Frame over `maxFrameBytes`, or over `maxChangesPerPropose` changes | frame: `1009` |
+| `too_many_pending` | Open suggestions, streams, notes or leases over their limit | no |
+| `rate_limited` | Over the message rate; `details.retryAfterMs` | no; repeated for 10 s: `4429` |
+| `not_found` | Unknown `streamId` or `leaseId` (also after it was removed) | no |
+| `checkpoint_failed` | The checkpoint version (§3.1) could not be saved at `hello` | `4503` |
+| `internal` | Unexpected server failure; nothing was applied | no |
+
+`stopped` is sent before every server-side close after `ready`:
+`{"type": "stopped", "reason": "done|cancelled|failed|disconnected|locked|deleted|access_lost|request_closed|schema_version"}`.
+
+### 1.10 Limits and batching of agent writes
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `COLLAB_AGENT_SESSIONS_PER_DOC` | `3` | Open agent sessions on one doc |
+| `COLLAB_AGENT_MAX_FRAME_BYTES` | `262144` (256 KB) | Largest frame from an agent |
+| `COLLAB_AGENT_MESSAGES_PER_SECOND` | `20` | Token bucket per session, burst of the same size; `stream.update` counts |
+| `COLLAB_AGENT_MAX_CHANGES` | `50` | Changes in one `propose` |
+| `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS` | `20` | Undecided suggestions of one session |
+| `COLLAB_AGENT_MAX_OPEN_NOTES` | `100` | Open notes of one session |
+| `COLLAB_AGENT_MAX_STREAMS` | `2` | Open streams of one session |
+| `COLLAB_AGENT_MAX_LEASES` | `5` | Leases held by one session |
+| `COLLAB_STREAM_APPLY_MS` | `100` | Least time between two applied updates of one stream |
+| `COLLAB_LEASE_EDITS` | `5` | Person edits that end a lease |
+| `COLLAB_FEED_INTERVAL_MS` | `250` | Least time between two `changes` to one session |
+| `COLLAB_FEED_BUFFER_BYTES` | `1048576` | Queued feed that triggers a resync `snapshot` |
+
+Batching: one `propose` is one Yjs transaction; stream updates are applied at most every `COLLAB_STREAM_APPLY_MS`
+as one transaction each. People receive them as ordinary Yjs updates. They schedule saves like any edit (README
+"Persistence"); they do not count against a person's `COLLAB_MAX_UPDATES_PER_SECOND`.
+
+---
+
+## Part 2 — Editor schema (D-029)
+
+One schema package used by the Prometheus editor and the collab server; where it lives and how both consume it is
+decided when it is built. It holds today's `../src/schema.js` plus the parts below.
+
+### 2.1 Block ids
+
+- **Attribute** `blockId` on every block node type: `paragraph`, `heading`, `bulletList`, `orderedList`,
+  `taskList`, `blockquote`, `codeBlock`, `horizontalRule`, `table`, `proposedBlock`. List items, task items, table
+  rows and cells have none: intents work on whole blocks. Rendered as `data-block-id`, parsed back from it.
+- **Format** 12 characters `[0-9a-z]`, random (`crypto.getRandomValues`, no new dependency), unique within the
+  doc.
+- **Assigned by** whoever creates the block: the editor for typing and pasting, the server for agent content and
+  migration. One normalize step in the package, run by the editor as a ProseMirror `appendTransaction` plugin and
+  by the server before it applies an intent and when it loads a doc:
+  1. a block without an id gets a new one;
+  2. a block whose id already appeared earlier in document order gets a new one (pastes, duplicates, two
+     concurrent splits).
+- **Kept stable**: the id stays on text edits, mark changes, attribute changes and a type change between block
+  types (paragraph ↔ heading, through `setNode`, which keeps the shared attribute). On a **split** the first part
+  keeps the id and the second gets a new one; on a **join** the first block keeps its id and the second's id
+  goes. A move (drag) keeps the id when ProseMirror moves the node; a cut and paste keeps it unless the id is
+  already in the doc. Accepting a proposed block (§2.3) keeps its children's ids.
+- Two editors normalizing the same duplicate at once each write a new id; Yjs keeps one of them, and both are
+  unique, so the result is still valid.
+
+### 2.2 Suggestion attributes
+
+Unchanged from today: `id`, `source`, `authorId`, `actedFor`, `requestId`, `reason`, `createdAt`, rendered as
+`data-suggestion-id` and `data-suggestion-<name in lower case>`. The proposed block carries the same set.
+
+### 2.3 Proposed block and how it coexists with the marks
+
+**Node** `proposedBlock`:
+
+| | |
+|---|---|
+| Group / content | `block` / `block+` (no `proposedBlock` inside, no suggestion marks inside) |
+| Attributes | `blockId`, `op` (`insert` or `delete`), `streaming` (boolean, default `false`) and the attributes of §2.2 |
+| HTML | `<section data-proposed-block data-op="insert" data-block-id="…" data-suggestion-id="…" …>…</section>`, parsed back from `section[data-proposed-block]` |
+| Editing | Its content cannot be edited until it is accepted (Clio's rule); the editor offers accept and reject on it |
+
+**Which to use.** Inline marks for a change inside one textblock (`replaceText`). A proposed block for whole
+blocks: new blocks (`insert`, which marks cannot express for a table or a list), removed blocks (`delete`, wrapping
+them unchanged) and replaced blocks (`delete` then `insert` with the same suggestion `id`). Marks and nodes never
+nest: a block inside a proposed block carries no marks, and a block with pending marks cannot be wrapped (§1.5
+`conflict`).
+
+**One decision per suggestion id.** Accept or reject applies to every mark and node with that `id`, in one
+transaction:
+
+| Suggestion | Accept | Reject |
+|---|---|---|
+| `suggestionInsert` mark | Remove the mark; the text stays | Delete the marked text |
+| `suggestionDelete` mark | Delete the marked text | Remove the mark; the text stays |
+| `proposedBlock` op `insert` | Unwrap: its children take its place, keeping their ids | Delete the node and its content |
+| `proposedBlock` op `delete` | Delete the node and its content | Unwrap |
+
+- **Who.** A person whose connection is not read-only, in the editor. An agent has no accept or reject message.
+  The resulting edit is saved with that person's token (Gaia Docs D-007) and is refused while the doc is locked.
+- **A streaming proposed block** can be rejected (the agent is told and stops writing, Clio's Stop) but not
+  accepted until `streaming` is `false`.
+- **Telling the server.** Right after the transaction, the editor sends the stateless message
+  `{"type": "decision", "suggestionId": "s_…", "state": "accepted|rejected"}`. The server takes it only when that
+  id has just left the doc through this connection's update; it then sends `suggestion` to the owning agent
+  session (§1.7) and records it for the request. A suggestion whose id leaves the doc with no decision message (a
+  person deleted the text around it, an undo, a restore) counts as `rejected`.
+
+### 2.4 `schemaVersion`
+
+- **Stored** in the Y.Doc, in the Y.Map `meta`, key `schemaVersion` (an integer), so it travels with the state in
+  `Doccontent` and `Docversion`. This schema is version **1**; a state without the key is version 0 (today's
+  documents: no block ids, no proposed blocks).
+- **On load, the server** compares it with the package's version:
+  - **lower**: it runs the package's migrations in order in one transaction before the first client syncs
+    (0 → 1: normalize block ids, §2.1), sets `schemaVersion` and saves;
+  - **higher** (state written by a newer schema): it does not load the doc; clients are closed with
+    `4409 schema too new` (the provider does not reconnect) and agents get `schema_version`; nothing is saved;
+  - equal: nothing to do.
+- **On connect**, the server sends each person `{"type": "schema", "version": 1}`. An editor whose package
+  version differs opens the doc read-only and asks the user to reload Prometheus (a newer build) instead of
+  editing with another schema. Agents send their version in `hello` (§1.1).
+- A schema change that changes what is stored raises the version and ships a migration in the package; the
+  collab server and Prometheus deploy the new package together.
+
+---
+
+## Part 3 — Versions and restore (D-028)
+
+### 3.1 When the server takes a version
+
+Each version is a full snapshot of the Y.Doc (`Y.encodeStateAsUpdate`, base64), written to Gaia's `Docversion`
+(Gaia Docs D-006) with a writer token, as `Doccontent` is (README "Persistence", same writer rotation and retry).
+
+| Kind | Taken |
+|---|---|
+| `auto` | After `COLLAB_VERSION_IDLE_MS` (default 5 min) without changes, and when the last client leaves, if the doc changed since its last version |
+| `named` | When a person with write access sends `{"type": "version.name", "name": "…"}` (≤ 200 characters); the reply is `{"type": "version.named", "versionId": "…"}` or `{"type": "version.failed", "code": "…"}` |
+| `checkpoint` | When an agent session opens, before `ready` is sent, if the doc changed since its last version; otherwise the last version is reused. Its id is `ready.checkpointVersionId` (§1.2) |
+| `restore` | Right after a restore is applied (§3.2) |
+
+Fields the server writes: `docId`, `kind`, `name` (named only), `state`, `byteSize` (length of the base64 state),
+`schemaVersion`, `requestId` (checkpoint: the `Docassist` id), `restoredFromId` (restore). The author is the
+token's user (Gaia's `createdUser`); for a named version and a restore that is the person who asked. Thinning and
+retention are Gaia's (D-006). A version save that fails is retried like a content save and never blocks editing; a
+checkpoint that cannot be saved refuses the agent session (`checkpoint_failed`, close `4503`), since agent work must have a way back.
+
+### 3.2 The restore message
+
+From a person's connection (stateless):
+
+```json
+{"type": "restore", "versionId": "<Docversion id>", "ref": "<client-made id>"}
+```
+
+The server:
+
+1. refuses unless the connection has write access and the doc is not locked (`forbidden`, `doc_locked`);
+2. reads `GET /api/v1/docversion/<versionId>` with that connection's token; it must exist and belong to this doc
+   (`not_found`), and its `schemaVersion` must not be higher than the server's (`schema_version`; a lower one is
+   migrated as in §2.4);
+3. takes an `auto` version of the current state if it changed since the last version, so the restore can itself
+   be undone from history;
+4. applies the restore as a **minimal diff** from the live editor fragment to the version's, in one Yjs transaction
+   with origin `restore`: the version's content is diffed onto the live `default` fragment so unchanged
+   nodes are kept (y-prosemirror's fragment update does this; it is not a direct dependency of `collab/` today,
+   so adding it needs approval when this is built), so clients keep their connection, their cursor where its text
+   survives and their undo history, and see the restore as one edit. Notes (`notes`) and `meta` are not restored;
+5. takes a `restore` version of the result (`restoredFromId` = `versionId`);
+6. answers the requester `{"type": "restore.result", "ref": "…", "ok": true, "versionId": "<restore version id>"}`
+   (or `"ok": false, "code": "forbidden|doc_locked|not_found|schema_version|failed"`) and sends every client
+   `{"type": "restored", "versionId": "…", "by": "<user id>"}`.
+
+Agent sessions see the restore in `changes` (`origin` `restore`); their leases on blocks it removed end
+(`lease.ended`, `restored`), and their suggestions it removed count as `rejected`. Restores are saved to
+`Doccontent` like any edit.
+
+---
+
+## Open points for the other repos (not decided here)
+
+- **Gaia**: a `Docassist` an agent token can read, with `docId`, the agent user, `requestedBy` and an open/closed
+  state (D-008); the `Docversion` resource with the fields of §3.1 and `docversion.get` / `create` for writers
+  (D-006); a way to record suggestion decisions on the request (the server reports them, §2.3).
+- **Ares (Clio)**: render its markdown output to ProseMirror JSON for `content`; keep the gate's duplicate and
+  pending checks against `snapshot.suggestions`.
+- **Prometheus**: the schema package, the `proposedBlock` node view with accept and reject, the `decision`,
+  `version.name` and `restore` messages, and read-only on a schema mismatch.
+- **Collab server**: an agent working on a doc with no person connected (`no_writer`) needs a writer token of
+  its own and is out of scope until Gaia decides one.

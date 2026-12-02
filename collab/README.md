@@ -156,4 +156,6 @@ Per-doc sharing changes, comments and more than one instance.
 Proposed, not built yet, so no longer listed as out of scope but not in scope either: agents act on a doc through
 intents to this server, never as Yjs peers (ADR D-027); the server takes versions and does restores (ADR D-028);
 the server and Prometheus share one editor schema (ADR D-029); and the server moves to its own repo once agent
-intents land (ADR D-030).
+intents land (ADR D-030). The proposed contract for the first three (intent messages, read-set hash, leases,
+change feed, block ids, the proposed block, `schemaVersion`, versions and restore) is in
+[`docs/agent-intents-contract.md`](docs/agent-intents-contract.md).
