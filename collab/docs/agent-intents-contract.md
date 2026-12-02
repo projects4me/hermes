@@ -353,7 +353,9 @@ as one transaction each. People receive them as ordinary Yjs updates. They sched
 ## Part 2 — Editor schema (D-029)
 
 One schema package used by the Prometheus editor and the collab server. It is the Deltos package
-(`projects4me/deltos`, used by the collab server since issue 5285) and holds today's schema plus the parts below.
+(`projects4me/deltos`), which both consume as a git dependency pinned to a release tag
+(`"deltos": "git+https://github.com/projects4me/deltos.git#v1.0.0"`; the collab server since issue 5285), and
+holds today's schema plus the parts below. The collab server implements §2.4 since issue 5286.
 
 ### 2.1 Block ids
 
@@ -427,7 +429,8 @@ transaction:
   - **lower**: it runs the package's migrations in order in one transaction before the first client syncs
     (0 → 1: normalize block ids, §2.1), sets `schemaVersion` and saves;
   - **higher** (state written by a newer schema): it does not load the doc; clients are closed with
-    `4409 schema too new` (the provider does not reconnect) and agents get `schema_version`; nothing is saved;
+    `4409 schema too new` (the client does not reconnect: the Hocuspocus provider 2.15 would, so the client stops it,
+    see `collab/README.md`) and agents get `schema_version`; nothing is saved;
   - equal: nothing to do.
 - **On connect**, the server sends each person `{"type": "schema", "version": 1}`. An editor whose package
   version differs opens the doc read-only and asks the user to reload Prometheus (a newer build) instead of

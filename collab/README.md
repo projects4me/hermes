@@ -68,6 +68,7 @@ Stateless Hocuspocus messages (`onStateless`), each a JSON string:
 
 | Message | Meaning |
 |---|---|
+| `{"type": "schema", "version": 1}` | Sent to every client when it connects: the editor schema version the server holds the doc in (see Schema). An editor whose Deltos version differs should open the doc read-only and ask the user to reload. |
 | `{"type": "access", "readOnly": true, "reason": "locked"}` | This connection's access changed. `reason` is the one Gaia sent (`locked`, `unlocked`, `deleted` or `access`). From `readOnly: true` on, the server drops this client's updates. |
 | `{"type": "deleted"}` | The doc was deleted; the connection is closed right after. |
 | `{"type": "unsaved", "since": "2026-11-16T12:00:00.000Z"}` | Saving to Gaia has failed since `since`, for over 2 minutes. Also sent to clients that join while it lasts. |
@@ -85,6 +86,7 @@ Close codes:
 | `4401` | `access lost` | Gaia no longer lets this token open the doc. The provider does not reconnect; reconnect with a fresh token if the user should still have access. |
 | `1009` | `update too large` | A message was larger than `COLLAB_MAX_UPDATE_BYTES`. The provider does not reconnect. |
 | `4429` | `too many updates` | More messages than `COLLAB_MAX_UPDATES_PER_SECOND`: document and awareness updates count, sync requests do not (token bucket, burst of the same size). The provider reconnects. |
+| `4409` | `schema too new` | The stored doc was written by a newer schema than the server's (see Schema); nothing is synced. The Hocuspocus provider 2.15 reconnects on this code by itself, so the client must stop it: call `disconnect()` on the `HocuspocusProviderWebsocket` from its `onClose` option, which runs before the provider's own close handling. |
 
 ## Persistence
 
@@ -93,7 +95,7 @@ a connected user who has write access (Gaia Docs D-003); when Gaia refuses that 
 next writer, and the last writer who left is kept so the final save still has a token.
 
 - **Load:** when the first client opens a doc, `GET /api/v1/doccontent?query=((Doccontent.docId : <docId>))` and
-  the base64 `state` is applied. A doc without content starts empty.
+  the base64 `state` is applied, after the schema check (see Schema). A doc without content starts empty.
 - **Save:** about 2 s after a change (at most 10 s while changes keep coming), the state is encoded and the row is
   created (`POST /api/v1/doccontent`) or updated (`PATCH /api/v1/doccontent/<id>`) with `state` and `byteSize`
   (the length of the base64 state, which is how Gaia computes it).
@@ -121,6 +123,25 @@ to a tag in `package.json`), which the Prometheus Docs editor uses too (Tiptap 2
 - Marks `suggestionInsert` and `suggestionDelete`, with attributes `id`, `source`, `authorId`, `actedFor`,
   `requestId`, `reason`, `createdAt`. They render as `<ins data-suggestion-id="…">` and
   `<del data-suggestion-id="…">`; the other attributes render as `data-suggestion-<name in lower case>`.
+- Block ids (`blockId`, rendered as `data-block-id`) on every block, and the `proposedBlock` node (contract §2.1,
+  §2.3).
+
+**Version.** The state stores its schema version in the Y.Map `meta`, key `schemaVersion`; a state without it is
+version 0. Deltos' `SCHEMA_VERSION` (today 1) is the server's. When a doc with stored content is loaded
+(`src/schema-gate.js`, contract §2.4):
+
+- **Lower:** Deltos' migrations run in order on the stored state, in one Yjs transaction, before any client syncs
+  (0 → 1: every block gets a unique block id, a duplicate id gets a new one), and the version is set. The migrated
+  doc is saved once (state only) with the opening user's token, or, when a reader opened it, as soon as a writer
+  connects. Loading it again changes and saves nothing.
+- **Higher:** none of the state reaches the doc. Every client of the doc is closed with `4409 schema too new`,
+  and nothing is saved, then or when the doc is unloaded. The doc is checked again on its next load.
+- **Equal:** loaded as is.
+- A doc without stored content is not migrated; its first save carries no version, and its next load migrates
+  it.
+
+The log line says the doc name and the versions only. A schema change that changes what is stored raises the
+version and ships its migration in Deltos; the collab server and Prometheus take the new tag together.
 
 ## Configuration
 
