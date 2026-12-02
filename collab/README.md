@@ -98,7 +98,7 @@ next writer, and the last writer who left is kept so the final save still has a 
   created (`POST /api/v1/doccontent`) or updated (`PATCH /api/v1/doccontent/<id>`) with `state` and `byteSize`
   (the length of the base64 state, which is how Gaia computes it).
 - **Html and plain text:** after about 30 s without changes, and when the last client leaves, `html` and
-  `plainText` are written too, rendered from the editor fragment with the schema below.
+  `plainText` are written too, rendered from the editor fragment with the Deltos schema.
 - **Retry:** a failed save is retried after 1 s, 2 s, 5 s, 10 s and then every 30 s while the doc is in memory,
   and a new change saves at once as usual. When saves have failed for 2 minutes the clients get `unsaved`, and
   `saved` once a save goes through.
@@ -111,9 +111,10 @@ next writer, and the last writer who left is kept so the final save still has a 
 
 Tokens and document content are never logged; log lines carry the doc id and Gaia status codes only.
 
-## Schema (`src/schema.js`)
+## Schema (Deltos)
 
-Matches the Prometheus Docs editor (Tiptap 2):
+The schema and the html/plain-text rendering come from the shared package Deltos (`projects4me/deltos`, pinned
+to a tag in `package.json`), which the Prometheus Docs editor uses too (Tiptap 2):
 
 - StarterKit (history off: undo is Collaboration's), Underline, Link, Table, TableRow, TableHeader, TableCell,
   TaskList, TaskItem (nested).

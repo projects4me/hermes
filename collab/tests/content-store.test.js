@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const Y = require('yjs');
 const { ContentStore } = require('../src/content-store');
 const { createGaiaClient } = require('../src/gaia-client');
-const { renderContent } = require('../src/render');
+const { renderContent } = require('deltos');
 const { startStubGaia, WRITER } = require('./support/stub-gaia');
 
 const DOC = 'doc:doc-1';
@@ -196,4 +196,17 @@ test('a Gaia error other than a refused token fails the save and a later save re
 
 	assert.equal(await store.save(DOC, ydoc), true);
 	assert.equal(gaia.contents.get('content-1').attributes.state, base64(ydoc));
+});
+
+test('a doc holding a proposedBlock renders as a section with its blocks', () => {
+	const proposed = new Y.XmlElement('proposedBlock');
+	proposed.setAttribute('op', 'insert');
+	proposed.insert(0, [paragraph('Suggested')]);
+	const ydoc = editorDoc(paragraph('Before'));
+	ydoc.getXmlFragment('default').insert(1, [proposed]);
+
+	const { html, plainText } = renderContent(ydoc);
+
+	assert.match(html, /<section[^>]*data-proposed-block[^>]*data-op="insert"[^>]*><p[^>]*>Suggested<\/p><\/section>/);
+	assert.match(plainText, /Suggested/);
 });

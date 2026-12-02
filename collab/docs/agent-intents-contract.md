@@ -3,7 +3,7 @@
 Status: **proposed**, not built. This is the contract for ADRs D-027 (intent API), D-028 (versions and restore)
 and D-029 (shared editor schema) in `../../docs/architecture/decisions.md`, and Gaia Docs D-006 to D-008. It
 extends what is built today (`../README.md`: document names, Gaia token access, the access endpoint, client
-messages and limits; `../src/schema.js`: the editor schema) and follows the Clio PoC (`Pr4M/clio`: a gate that
+messages and limits; the editor schema: the Deltos package) and follows the Clio PoC (`Pr4M/clio`: a gate that
 decides, a writer that streams into its own block, accept and reject by a person).
 
 Parties: the **collab server** (this folder), **Prometheus** (the Docs editor), the **agent** (Clio in Ares, or any
@@ -352,8 +352,8 @@ as one transaction each. People receive them as ordinary Yjs updates. They sched
 
 ## Part 2 — Editor schema (D-029)
 
-One schema package used by the Prometheus editor and the collab server; where it lives and how both consume it is
-decided when it is built. It holds today's `../src/schema.js` plus the parts below.
+One schema package used by the Prometheus editor and the collab server. It is the Deltos package
+(`projects4me/deltos`, used by the collab server since issue 5285) and holds today's schema plus the parts below.
 
 ### 2.1 Block ids
 
