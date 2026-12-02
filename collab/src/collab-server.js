@@ -3,7 +3,6 @@
  * content store. Hocuspocus holds the Yjs documents and awareness in memory
  * and syncs them between clients (D-022).
  */
-const Y = require('yjs');
 const { Hocuspocus } = require('@hocuspocus/server');
 const { createGaiaClient } = require('./gaia-client');
 const { createAuthenticator } = require('./authenticator');
@@ -14,6 +13,8 @@ const { SaveHealth } = require('./save-health');
 const { SaveRetry } = require('./save-retry');
 const { AccessRecheck } = require('./access-recheck');
 const { UpdateLimits } = require('./update-limits');
+const { SchemaGate } = require('./schema-gate');
+const { CLOSE_EVENTS, schemaMessage } = require('./client-messages');
 const { createRoutes } = require('./http/routes');
 const { isOriginAllowed, refuseUpgrade } = require('./origin-policy');
 const { documentNameOf } = require('./access');
@@ -66,6 +67,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 	const authenticate = createAuthenticator({ gaia });
 	const store = new ContentStore({ gaia, logger });
 	const updateLimits = new UpdateLimits(limits);
+	const schemas = new SchemaGate({ logger });
 
 	// Set below; the callbacks only run once the server is up.
 	let server;
@@ -91,6 +93,17 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		onIdle: (documentName, document) => saves.trySave(documentName, document, true)
 	});
 
+	// Saves a migrated doc once, with the token of the first writer to open it.
+	const saveMigration = async (documentName, document, socketId, { canWrite, token }) => {
+		if (canWrite && schemas.takeUnsaved(documentName)) {
+			store.addWriter(documentName, socketId, token);
+			if (!(await saves.trySave(documentName, document, false))) {
+				// The next writer to join saves it again.
+				schemas.keepUnsaved(documentName);
+			}
+		}
+	};
+
 	// One extension holds every hook: Hocuspocus 2 runs beforeUnloadDocument
 	// only from extensions, not from the server configuration.
 	const hooks = {
@@ -108,7 +121,8 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		},
 
 		async beforeHandleMessage({ documentName, connection, update }) {
-			const closeEvent = updateLimits.check(connection, update);
+			// A doc written by a newer schema is never synced, in either direction.
+			const closeEvent = schemas.isRefused(documentName) ? CLOSE_EVENTS.schemaTooNew : updateLimits.check(connection, update);
 			if (closeEvent) {
 				logger.error(`collab: ${documentName} connection closed (${closeEvent.reason})`);
 				// Hocuspocus closes the connection with the code and reason of what is thrown.
@@ -122,16 +136,33 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			return { ...access, token };
 		},
 
-		async onLoadDocument({ documentName, document, context }) {
+		async onLoadDocument({ documentName, document, context, socketId }) {
 			store.open(documentName, context);
-			const state = await store.load(documentName, context.token);
-			if (state) {
-				Y.applyUpdate(document, state);
+			let outcome;
+			try {
+				const state = await store.load(documentName, context.token);
+				outcome = schemas.load(documentName, document, state);
+			} catch (error) {
+				// A doc that failed to load may never be unloaded, so nothing of it is kept.
+				store.forget(documentName);
+				schemas.forget(documentName);
+				throw error;
 			}
+			if (outcome === 'too_new') {
+				// Nothing of it is applied or saved; its clients are closed as they connect.
+				store.forget(documentName);
+				return;
+			}
+			await saveMigration(documentName, document, socketId, context);
 		},
 
 		async connected({ documentName, socketId, context, connectionInstance }) {
+			if (schemas.isRefused(documentName)) {
+				connectionInstance.close({ ...CLOSE_EVENTS.schemaTooNew });
+				return;
+			}
 			store.register(documentName, context);
+			connectionInstance.sendStateless(schemaMessage());
 			if (context.canWrite) {
 				store.addWriter(documentName, socketId, context.token);
 			}
@@ -139,6 +170,8 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			if (unsaved) {
 				connectionInstance.sendStateless(unsaved);
 			}
+			// A migration a reader loaded is saved once a writer joins.
+			await saveMigration(documentName, connectionInstance.document, socketId, context);
 		},
 
 		async onChange({ documentName, document, socketId }) {
@@ -148,6 +181,9 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		},
 
 		async onStoreDocument({ documentName, document }) {
+			if (schemas.isRefused(documentName)) {
+				return;
+			}
 			await saves.trySave(documentName, document, false);
 		},
 
@@ -157,7 +193,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 
 		async beforeUnloadDocument({ instance, documentName }) {
 			const document = instance.documents.get(documentName);
-			if (!document || document.isLoading || !store.has(documentName)) {
+			if (!document || document.isLoading || schemas.isRefused(documentName) || !store.has(documentName)) {
 				return;
 			}
 			renders.cancel(documentName);
@@ -171,6 +207,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			renders.cancel(documentName);
 			saves.forget(documentName);
 			store.forget(documentName);
+			schemas.forget(documentName);
 		}
 	};
 

@@ -3,6 +3,7 @@
  * stateless JSON messages and the close codes it uses. This is the contract
  * with Prometheus, documented in collab/README.md.
  */
+const { SCHEMA_VERSION } = require('deltos');
 
 /** Close code for a connection the server ends for good: the client must not reconnect on its own. */
 const UNAUTHORIZED_CODE = 4401;
@@ -12,7 +13,8 @@ const CLOSE_EVENTS = Object.freeze({
 	docDeleted: Object.freeze({ code: UNAUTHORIZED_CODE, reason: 'doc deleted' }),
 	accessLost: Object.freeze({ code: UNAUTHORIZED_CODE, reason: 'access lost' }),
 	updateTooLarge: Object.freeze({ code: 1009, reason: 'update too large' }),
-	tooManyUpdates: Object.freeze({ code: 4429, reason: 'too many updates' })
+	tooManyUpdates: Object.freeze({ code: 4429, reason: 'too many updates' }),
+	schemaTooNew: Object.freeze({ code: 4409, reason: 'schema too new' })
 });
 
 /**
@@ -59,4 +61,16 @@ function savedMessage() {
 	return JSON.stringify({ type: 'saved' });
 }
 
-module.exports = { CLOSE_EVENTS, accessMessage, deletedMessage, unsavedMessage, savedMessage };
+/**
+ * This function returns the message telling a client the editor schema
+ * version of the doc it opened.
+ *
+ * @method schemaMessage
+ * @returns {String} JSON
+ * @public
+ */
+function schemaMessage() {
+	return JSON.stringify({ type: 'schema', version: SCHEMA_VERSION });
+}
+
+module.exports = { CLOSE_EVENTS, accessMessage, deletedMessage, unsavedMessage, savedMessage, schemaMessage };

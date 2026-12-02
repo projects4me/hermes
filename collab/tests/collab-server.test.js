@@ -57,18 +57,26 @@ async function setup(t, timings, logger, options) {
 }
 
 /**
- * Connects a provider and resolves once it is synced, or rejects when the
- * server refuses it. The provider collects the server's stateless messages
- * in `messages` and its close events in `closes`.
+ * Connects a provider and resolves once it is synced (or at once with
+ * `waitForSync: false`), or rejects when the server refuses it. The provider
+ * collects the server's schema messages in `schemas`, its other stateless
+ * messages in `messages` and its close events in `closes`.
  */
-function connect(t, server, token, name = DOC) {
+function connect(t, server, token, name = DOC, { waitForSync = true } = {}) {
 	const messages = [];
+	const schemas = [];
 	const closes = [];
 	return new Promise((resolve, reject) => {
 		const socket = new HocuspocusProviderWebsocket({
 			url: `ws://127.0.0.1:${server.address.port}`,
 			WebSocketPolyfill: WebSocket,
-			quiet: true
+			quiet: true,
+			// Runs before the provider's own close handling, which reconnects on 4409: stop it, as Prometheus does.
+			onClose: ({ event }) => {
+				if (event.code === 4409) {
+					socket.disconnect();
+				}
+			}
 		});
 		const provider = new HocuspocusProvider({
 			websocketProvider: socket,
@@ -76,7 +84,10 @@ function connect(t, server, token, name = DOC) {
 			token,
 			document: new Y.Doc(),
 			quiet: true,
-			onStateless: ({ payload }) => messages.push(JSON.parse(payload)),
+			onStateless: ({ payload }) => {
+				const message = JSON.parse(payload);
+				(message.type === 'schema' ? schemas : messages).push(message);
+			},
 			onClose: ({ event }) => closes.push({ code: event.code, reason: event.reason }),
 			onSynced: () => resolve(provider),
 			onAuthenticationFailed: ({ reason }) => {
@@ -90,8 +101,12 @@ function connect(t, server, token, name = DOC) {
 		}
 		provider.close = close;
 		provider.messages = messages;
+		provider.schemas = schemas;
 		provider.closes = closes;
 		cleanups(t).push(close);
+		if (!waitForSync) {
+			resolve(provider);
+		}
 	});
 }
 
@@ -429,4 +444,110 @@ test('other internal paths are 404 and an oversized body is 413', OPTIONS, async
 		body: JSON.stringify({ reason: 'locked', padding: 'x'.repeat(10000) })
 	});
 	assert.equal(large.status, 413);
+});
+
+/**
+ * A stored state as Gaia holds it (base64): paragraphs with the given block
+ * ids (undefined for none) and, unless null, a stored schema version.
+ */
+function storedState(blockIds, schemaVersion = null) {
+	const ydoc = new Y.Doc();
+	const paragraphs = blockIds.map((blockId, index) => {
+		const paragraph = new Y.XmlElement('paragraph');
+		if (blockId !== undefined) {
+			paragraph.setAttribute('blockId', blockId);
+		}
+		paragraph.insert(0, [new Y.XmlText(`block ${index}`)]);
+		return paragraph;
+	});
+	ydoc.getXmlFragment('default').insert(0, paragraphs);
+	if (schemaVersion !== null) {
+		ydoc.getMap('meta').set('schemaVersion', schemaVersion);
+	}
+	return Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString('base64');
+}
+
+function blockIdsOf(ydoc) {
+	return ydoc.getXmlFragment('default').toArray().map((block) => block.getAttribute('blockId'));
+}
+
+function decoded(state) {
+	const ydoc = new Y.Doc();
+	Y.applyUpdate(ydoc, new Uint8Array(Buffer.from(state, 'base64')));
+	return ydoc;
+}
+
+test('every client is told the schema version on connect', OPTIONS, async (t) => {
+	const { server } = await setup(t);
+	const writer = await connect(t, server, 'writer-a');
+	const reader = await connect(t, server, 'reader');
+
+	await waitFor(() => writer.schemas.length > 0 && reader.schemas.length > 0);
+	assert.deepEqual(writer.schemas, [{ type: 'schema', version: 1 }]);
+	assert.deepEqual(reader.schemas, [{ type: 'schema', version: 1 }]);
+});
+
+test('a version 0 doc is migrated and saved once before it syncs; loading it again saves nothing', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000 });
+	gaia.addContent({ docId: 'doc-1', projectId: 'project-1', state: storedState(['aaaaaaaaaaaa', 'aaaaaaaaaaaa', undefined]) });
+
+	const writer = await connect(t, server, 'writer-a');
+
+	assert.equal(gaia.writes().length, 1);
+	const saved = decoded(contentRow(gaia).state);
+	assert.equal(saved.getMap('meta').get('schemaVersion'), 1);
+	const ids = blockIdsOf(saved);
+	assert.equal(ids.length, 3);
+	assert.equal(new Set(ids).size, 3);
+	assert.equal(ids[0], 'aaaaaaaaaaaa');
+	assert.match(ids[1], /^[0-9a-z]{12}$/);
+	assert.deepEqual(blockIdsOf(writer.document), ids);
+	assert.equal(writer.document.getMap('meta').get('schemaVersion'), 1);
+
+	writer.close();
+	await waitFor(() => server.getDocumentsCount() === 0);
+	const writesBefore = gaia.writes().length;
+	const again = await connect(t, server, 'writer-a');
+	await sleep(200);
+
+	assert.equal(gaia.writes().length, writesBefore);
+	assert.deepEqual(blockIdsOf(again.document), ids);
+});
+
+test('a migration loaded by a reader is saved when a writer joins', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t);
+	gaia.addContent({ docId: 'doc-1', projectId: 'project-1', state: storedState([undefined]) });
+
+	const reader = await connect(t, server, 'reader');
+	assert.equal(gaia.writes().length, 0);
+	assert.equal(reader.document.getMap('meta').get('schemaVersion'), 1);
+
+	await connect(t, server, 'writer-a');
+	await waitFor(() => gaia.writes().length === 1);
+	assert.equal(decoded(contentRow(gaia).state).getMap('meta').get('schemaVersion'), 1);
+});
+
+test('a doc written by a newer schema is refused with 4409 and never saved', OPTIONS, async (t) => {
+	const logger = silentLogger();
+	const { gaia, server } = await setup(t, FAST, logger);
+	const state = storedState(['aaaaaaaaaaaa', 'aaaaaaaaaaaa'], 2);
+	gaia.addContent({ docId: 'doc-1', projectId: 'project-1', state });
+
+	const writer = await connect(t, server, 'writer-a', DOC, { waitForSync: false });
+	const reader = await connect(t, server, 'reader', DOC, { waitForSync: false });
+	await waitFor(() => writer.closes.length > 0 && reader.closes.length > 0);
+
+	for (const provider of [writer, reader]) {
+		assert.deepEqual(provider.closes[0], { code: 4409, reason: 'schema too new' });
+		assert.equal(provider.document.getXmlFragment('default').length, 0);
+		assert.deepEqual(provider.schemas, []);
+	}
+	await sleep(300);
+	assert.equal(writer.closes.length, 1, 'the provider did not reconnect');
+	await waitFor(() => server.getDocumentsCount() === 0);
+	await sleep(200);
+
+	assert.equal(gaia.writes().length, 0);
+	assert.equal(contentRow(gaia).state, state);
+	assert.ok(logger.errors.includes('collab: doc:doc-1 refused, schema version 2 is newer than 1'));
 });
