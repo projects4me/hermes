@@ -25,6 +25,7 @@
     "@tiptap/html": "2.27.3",
     "@tiptap/pm": "2.27.3",
     "@tiptap/starter-kit": "2.27.3",
+    "deltos": "git+https://github.com/projects4me/deltos.git#v1.0.0",
     "yjs": "13.6.33"
   },
   "devDependencies": {

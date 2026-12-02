@@ -6,7 +6,8 @@ ENV COLLAB_PORT=1234
 
 COPY package.json ./
 
-RUN npm install --omit=dev
+# git is needed only to fetch the Deltos git dependency
+RUN apk add --no-cache --virtual .git git && npm install --omit=dev && apk del .git
 
 COPY . .
 

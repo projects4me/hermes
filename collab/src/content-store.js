@@ -6,7 +6,7 @@
  */
 const Y = require('yjs');
 const { WriterTokens } = require('./writer-tokens');
-const { renderContent } = require('./render');
+const { renderContent } = require('deltos');
 const { upsertContent } = require('./doccontent-upsert');
 
 const REFUSED_STATUSES = new Set([401, 403]);
