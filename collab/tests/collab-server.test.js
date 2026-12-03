@@ -668,3 +668,86 @@ test('an auto version is written with the next writer when Gaia refuses a token 
 	assert.deepEqual(tokens, ['Bearer writer-b', 'Bearer writer-a', 'Bearer writer-a']);
 	assert.equal(gaia.versionStates.size, 1);
 });
+
+function request(provider, message) {
+	provider.sendStateless(JSON.stringify(message));
+}
+
+function versionReply(provider, count = 1) {
+	return waitFor(() => provider.messages.filter((m) => m.type.startsWith('version.')).length >= count)
+		.then(() => provider.messages.filter((m) => m.type.startsWith('version.'))[count - 1]);
+}
+
+test('version.name saves a named version with the requester as author and replies with its id', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000 });
+	const a = await connect(t, server, 'writer-a');
+	await connect(t, server, 'writer-b');
+
+	request(a, { type: 'version.name', name: '  Draft 1  ' });
+	const reply = await versionReply(a);
+	assert.equal(reply.type, 'version.named');
+	assert.equal(gaia.versions.size, 1);
+	const [row] = versionRows(gaia);
+	assert.equal(row.kind, 'named');
+	assert.equal(row.name, 'Draft 1');
+	assert.equal(reply.versionId, [...gaia.versions.keys()][0]);
+	assert.deepEqual(versionCreates(gaia).map((r) => r.headers.authorization), ['Bearer writer-a', 'Bearer writer-a']);
+
+	// Taken even though nothing changed since.
+	request(a, { type: 'version.name', name: 'Again' });
+	assert.equal((await versionReply(a, 2)).type, 'version.named');
+	assert.equal(gaia.versions.size, 2);
+});
+
+test('version.name refuses a bad name, a reader and a locked doc', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000 });
+	const writer = await connect(t, server, 'writer-a');
+	const reader = await connect(t, server, 'reader');
+	const lockedWriter = await connect(t, server, 'writer-a', 'doc:doc-locked');
+
+	for (const name of ['', '   ', 5, undefined, 'x'.repeat(201)]) {
+		request(writer, { type: 'version.name', name });
+	}
+	await waitFor(() => writer.messages.length === 5);
+	assert.deepEqual(writer.messages.map((m) => m.code), Array(5).fill('invalid'));
+
+	request(writer, { type: 'version.name', name: 'x'.repeat(200) });
+	assert.equal((await versionReply(writer, 6)).type, 'version.named');
+
+	request(reader, { type: 'version.name', name: 'nope' });
+	assert.deepEqual(await versionReply(reader), { type: 'version.failed', code: 'forbidden' });
+
+	request(lockedWriter, { type: 'version.name', name: 'nope' });
+	assert.deepEqual(await versionReply(lockedWriter), { type: 'version.failed', code: 'doc_locked' });
+	assert.equal(gaia.versions.size, 1);
+});
+
+test('version.name answers failed when Gaia refuses, and works when asked again', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000, saveRetryMs: [100] });
+	const writer = await connect(t, server, 'writer-a');
+	gaia.failNextCreates(1, 500);
+	request(writer, { type: 'version.name', name: 'Draft' });
+	assert.deepEqual(await versionReply(writer), { type: 'version.failed', code: 'failed' });
+	assert.equal(gaia.versions.size, 0);
+
+	request(writer, { type: 'version.name', name: 'Draft' });
+	assert.equal((await versionReply(writer, 2)).type, 'version.named');
+});
+
+test('garbage and unknown stateless messages are ignored and only the type is logged', OPTIONS, async (t) => {
+	const logger = silentLogger();
+	const logs = [];
+	logger.log = (message) => logs.push(message);
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000 }, logger);
+	const writer = await connect(t, server, 'writer-a');
+	writer.sendStateless('not json');
+	writer.sendStateless('null');
+	writer.sendStateless('[1]');
+	request(writer, { type: 'nope', secret: 'hunter2' });
+	request(writer, { type: 'version.name', name: 'ok' });
+	assert.equal((await versionReply(writer)).type, 'version.named');
+	assert.equal(writer.messages.length, 1);
+	assert.equal(gaia.versions.size, 1);
+	assert.ok(logs.some((message) => message.includes('"nope"')));
+	assert.ok(logs.every((message) => !message.includes('hunter2')));
+});
