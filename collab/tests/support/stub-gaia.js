@@ -14,6 +14,13 @@ function createStubGaia() {
 	const docs = new Map();
 	const contents = new Map();
 	const refusedWriters = new Map();
+	const refusedReaders = new Map();
+	const versionStates = new Map();
+	const versions = new Map();
+	let nextVersionStateId = 1;
+	let nextVersionId = 1;
+	let failCreates = 0;
+	let failCreatesStatus = 500;
 	const requests = [];
 	let nextContentId = 1;
 	let outageStatus = null;
@@ -24,6 +31,33 @@ function createStubGaia() {
 
 	function contentResource(row) {
 		return { type: 'doccontent', id: row.id, attributes: { ...row.attributes } };
+	}
+
+	function versionResource(row) {
+		return { type: 'docversion', id: row.id, attributes: { ...row.attributes } };
+	}
+
+	/** Gaia's rules for a Docversion create: kind, name, restoredFromId, and the state backing it. */
+	function validVersion(attributes) {
+		const { kind, name, stateId, restoredFromId, docId } = attributes;
+		const state = versionStates.get(String(stateId));
+		if (!['auto', 'named', 'restore'].includes(kind) || !state || state.attributes.docId !== docId) {
+			return false;
+		}
+		if ([...versions.values()].some((row) => row.attributes.stateId === String(stateId))) {
+			return false;
+		}
+		if (kind === 'named') {
+			if (typeof name !== 'string' || name === '' || name.length > 200) {
+				return false;
+			}
+		} else if (name !== undefined && name !== null) {
+			return false;
+		}
+		if (kind === 'restore') {
+			return restoredFromId !== undefined && restoredFromId !== null;
+		}
+		return restoredFromId === undefined || restoredFromId === null;
 	}
 
 	/**
@@ -63,6 +97,22 @@ function createStubGaia() {
 			const rows = [...contents.values()].filter((row) => row.attributes.docId === docId);
 			return reply(200, { data: rows.map(contentResource) });
 		}
+		const versionMatch = /^\/api\/v1\/docversion\/([^/]+)$/.exec(url.pathname);
+		if (method === 'GET' && versionMatch) {
+			if (refusedReaders.has(token)) {
+				return reply(refusedReaders.get(token), { errors: [{}] });
+			}
+			const row = versions.get(versionMatch[1]);
+			if (!row || (user.docIds && !user.docIds.includes(row.attributes.docId))) {
+				return reply(404, { errors: [{ status: '404' }] });
+			}
+			const result = { data: versionResource(row) };
+			if (url.searchParams.get('include') === 'state') {
+				const state = versionStates.get(row.attributes.stateId);
+				result.included = [{ type: 'docversionstate', id: state.id, attributes: { ...state.attributes } }];
+			}
+			return reply(200, result);
+		}
 		if (refusedWriters.has(token)) {
 			return reply(refusedWriters.get(token), { errors: [{}] });
 		}
@@ -74,6 +124,32 @@ function createStubGaia() {
 			const row = { id: `content-${nextContentId++}`, attributes: { html: null, plainText: null, ...attributes } };
 			contents.set(row.id, row);
 			return reply(201, { data: contentResource(row) });
+		}
+		if (method === 'POST' && (url.pathname === '/api/v1/docversionstate' || url.pathname === '/api/v1/docversion')) {
+			if (failCreates > 0) {
+				failCreates--;
+				return reply(failCreatesStatus, { errors: [{}] });
+			}
+			const attributes = body.data.attributes;
+			const doc = docs.get(attributes.docId);
+			if (!doc || doc.locked || (user.docIds && !user.docIds.includes(attributes.docId))) {
+				return reply(422, { errors: [{ status: '422' }] });
+			}
+			if (url.pathname === '/api/v1/docversionstate') {
+				const row = { id: `vstate-${nextVersionStateId++}`, attributes: { ...attributes } };
+				versionStates.set(row.id, row);
+				return reply(201, { data: { type: 'docversionstate', id: row.id, attributes: { ...row.attributes } } });
+			}
+			if (!validVersion(attributes)) {
+				return reply(422, { errors: [{ status: '422' }] });
+			}
+			const state = versionStates.get(String(attributes.stateId));
+			const row = {
+				id: `version-${nextVersionId++}`,
+				attributes: { name: null, restoredFromId: null, ...attributes, stateId: String(attributes.stateId), byteSize: state.attributes.byteSize }
+			};
+			versions.set(row.id, row);
+			return reply(201, { data: versionResource(row) });
 		}
 		const contentMatch = /^\/api\/v1\/doccontent\/([^/]+)$/.exec(url.pathname);
 		if (contentMatch && method === 'PATCH') {
@@ -91,6 +167,8 @@ function createStubGaia() {
 		respond,
 		requests,
 		contents,
+		versionStates,
+		versions,
 		addUser(token, { id, permissions, docIds }) {
 			users.set(token, { id, permissions, docIds });
 		},
@@ -113,6 +191,13 @@ function createStubGaia() {
 		},
 		refuseWrites(token, status) {
 			refusedWriters.set(token, status);
+		},
+		refuseReads(token, status) {
+			refusedReaders.set(token, status);
+		},
+		failNextCreates(count, status = 500) {
+			failCreates = count;
+			failCreatesStatus = status;
 		},
 		allowWrites(token) {
 			refusedWriters.delete(token);

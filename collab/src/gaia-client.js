@@ -31,7 +31,7 @@ class GaiaError extends Error {
  * @param {Object} options
  * @param {String} options.gaiaUrl Gaia origin without a trailing slash
  * @param {Number} [options.timeoutMs] Request timeout
- * @returns {Object} `{getMe, getDoc, findContent, createContent, updateContent}`
+ * @returns {Object} `{getMe, getDoc, findContent, createContent, updateContent, createVersionState, createVersion, getVersion}`
  * @public
  */
 function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
@@ -73,6 +73,24 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 		} catch {
 			throw new GaiaError(`gaia ${label} answered invalid JSON`, response.status);
 		}
+	}
+
+	/**
+	 * This function reads the id of a created row.
+	 *
+	 * @method requireId
+	 * @param {Object} body Parsed answer
+	 * @param {String} label Call name used in the error message
+	 * @returns {String} The id
+	 * @throws {GaiaError} If the answer has no id
+	 * @private
+	 */
+	function requireId(body, label) {
+		const id = body?.data?.id;
+		if (id === undefined || id === null || id === '') {
+			throw new GaiaError(`gaia ${label} answered without an id`);
+		}
+		return String(id);
 	}
 
 	return {
@@ -158,6 +176,90 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 			await send('doccontent update', token, 'PATCH', `/api/v1/doccontent/${encodeURIComponent(contentId)}`, {
 				data: { type: 'doccontent', id: contentId, attributes }
 			});
+		},
+
+		/**
+		 * This function creates the Docversionstate row holding a version's snapshot.
+		 *
+		 * @method createVersionState
+		 * @param {String} token
+		 * @param {Object} attributes `docId`, `projectId`, `state`, `byteSize`
+		 * @returns {Promise<String>} Id of the new row
+		 * @public
+		 */
+		async createVersionState(token, { docId, projectId, state, byteSize }) {
+			const body = await send('docversionstate create', token, 'POST', '/api/v1/docversionstate', {
+				data: { type: 'docversionstate', attributes: { docId, projectId, state, byteSize } }
+			});
+			return requireId(body, 'docversionstate create');
+		},
+
+		/**
+		 * This function creates the Docversion list row for a stored snapshot.
+		 * Gaia copies the byte size from the state row. If this call fails after `createVersionState`,
+		 * the state row stays unused: retry only this call with the same `stateId`.
+		 *
+		 * @method createVersion
+		 * @param {String} token
+		 * @param {Object} attributes `docId`, `projectId`, `stateId`, `kind`, `schemaVersion`, optional `name`, `restoredFromId`
+		 * @returns {Promise<String>} Id of the new row
+		 * @public
+		 */
+		async createVersion(token, { docId, projectId, stateId, kind, name, schemaVersion, restoredFromId }) {
+			const attributes = { docId, projectId, stateId, kind, schemaVersion };
+			if (name !== undefined) {
+				attributes.name = name;
+			}
+			if (restoredFromId !== undefined) {
+				attributes.restoredFromId = restoredFromId;
+			}
+			const body = await send('docversion create', token, 'POST', '/api/v1/docversion', {
+				data: { type: 'docversion', attributes }
+			});
+			return requireId(body, 'docversion create');
+		},
+
+		/**
+		 * This function reads one version with its snapshot.
+		 *
+		 * @method getVersion
+		 * @param {String} token
+		 * @param {String} versionId
+		 * @returns {Promise<{id: String, docId: String, kind: String, schemaVersion: *, state: String}|null>} The version, or null on 404
+		 * @throws {GaiaError} If the answer lacks the id, docId or the snapshot of the version
+		 * @public
+		 */
+		async getVersion(token, versionId) {
+			let body;
+			try {
+				body = await send('docversion get', token, 'GET', `/api/v1/docversion/${encodeURIComponent(versionId)}?include=state`);
+			} catch (error) {
+				if (error instanceof GaiaError && error.status === 404) {
+					return null;
+				}
+				throw error;
+			}
+			const data = body?.data;
+			if (!data) {
+				throw new GaiaError('gaia docversion get answered without data');
+			}
+			const { stateId, docId } = data.attributes ?? {};
+			if (data.id === undefined || data.id === null || docId === undefined || docId === null) {
+				throw new GaiaError('gaia docversion get answered without id or docId');
+			}
+			const included = Array.isArray(body.included)
+				? body.included.find((item) => item?.type === 'docversionstate' && stateId !== undefined && stateId !== null && String(item.id) === String(stateId))
+				: null;
+			if (typeof included?.attributes?.state !== 'string') {
+				throw new GaiaError('gaia docversion get answered without its state');
+			}
+			return {
+				id: String(data.id),
+				docId: String(docId),
+				kind: data.attributes.kind,
+				schemaVersion: data.attributes.schemaVersion,
+				state: included.attributes.state
+			};
 		}
 	};
 }
