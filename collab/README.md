@@ -78,6 +78,29 @@ The server does not take back updates it dropped while a connection was read-onl
 them again. A client that changed its document while read-only should reload the doc (a new Y.Doc) before
 editing again.
 
+### Messages from the client
+
+Stateless messages the client sends (`provider.sendStateless(JSON.stringify(...))`). A router
+(`src/stateless-router.js`) parses them and hands each to the handler of its `type`; handlers of one doc run one
+after the other. Anything that is not JSON, not an object with a string `type`, or of an unknown type is ignored
+(an unknown type is logged, the type only).
+
+| Message | Reply |
+|---|---|
+| `{"type": "version.name", "name": "Draft 1"}` | `{"type": "version.named", "versionId": "<id>"}` or `{"type": "version.failed", "code": "<code>"}` |
+
+`version.name` takes a named version of the doc now, even if nothing changed, with the requester's token (so the
+requester is the author). `name` is trimmed and must be 1 to 200 characters. Failure codes:
+
+| Code | Meaning |
+|---|---|
+| `invalid` | `name` is missing, not a string, empty after trim or over 200 characters. |
+| `forbidden` | The requester may not update the doc (no `doc.update`, or a read-only connection). |
+| `doc_locked` | The doc is locked. |
+| `failed` | Gaia refused or is down. Nothing is retried in the background; the person can ask again. |
+
+A successful named version is also the new "last version" baseline of auto versions.
+
 Close codes:
 
 | Code | Reason | Client |
@@ -128,7 +151,8 @@ content saves. Versions of one doc are taken one after the other.
 - **Failures:** a failed auto version is logged (doc name and Gaia status only) and retried with the same back-off
   as content saves while the doc is in memory; it never blocks editing or the content save. The version taken
   before unloading is tried once.
-- Named, restore and checkpoint versions and thinning (Gaia's) are not built yet.
+- **Named versions** are taken on request (`version.name`, see Client messages).
+- Restore and checkpoint versions and thinning (Gaia's) are not built yet.
 
 ## Schema (Deltos)
 

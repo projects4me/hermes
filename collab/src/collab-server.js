@@ -16,6 +16,8 @@ const { VersionScheduler } = require('./version-scheduler');
 const { AccessRecheck } = require('./access-recheck');
 const { UpdateLimits } = require('./update-limits');
 const { SchemaGate } = require('./schema-gate');
+const { StatelessRouter } = require('./stateless-router');
+const { createNameVersionHandler } = require('./handlers/name-version');
 const { CLOSE_EVENTS, schemaMessage } = require('./client-messages');
 const { createRoutes } = require('./http/routes');
 const { isOriginAllowed, refuseUpgrade } = require('./origin-policy');
@@ -82,12 +84,26 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 	const health = new SaveHealth({ unsavedAfterMs, notify: broadcast });
 	const retry = new SaveRetry({ retryMs: saveRetryMs });
 	const saves = new SavePolicy({ store, finalSaveRetryMs, retry, health, logger });
+	const versionStore = new VersionStore({ gaia, targets: store });
+	const isLocked = (documentName) => store.isLocked(documentName);
 	const versions = new VersionScheduler({
-		versions: new VersionStore({ gaia, targets: store }),
-		isLocked: (documentName) => store.isLocked(documentName),
+		versions: versionStore,
+		isLocked,
 		idleMs: versionIdleMs,
 		retry: new SaveRetry({ retryMs: saveRetryMs }),
 		logger
+	});
+
+	const stateless = new StatelessRouter({
+		logger,
+		handlers: {
+			'version.name': createNameVersionHandler({
+				versions: versionStore,
+				isLocked,
+				tokenOf: (connection) => connection.context?.token,
+				logger
+			})
+		}
 	});
 
 	const routes = createRoutes({
@@ -140,6 +156,11 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 				// Hocuspocus closes the connection with the code and reason of what is thrown.
 				throw { ...closeEvent };
 			}
+		},
+
+		onStateless({ documentName, document, connection, payload }) {
+			// Not awaited: a slow Gaia must not hold up this connection's sync messages; route never rejects.
+			stateless.route({ documentName, document, connection, payload });
 		},
 
 		async onAuthenticate({ token, documentName, connection }) {

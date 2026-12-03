@@ -73,4 +73,27 @@ function schemaMessage() {
 	return JSON.stringify({ type: 'schema', version: SCHEMA_VERSION });
 }
 
-module.exports = { CLOSE_EVENTS, accessMessage, deletedMessage, unsavedMessage, savedMessage, schemaMessage };
+/**
+ * @method versionNamedMessage
+ * @param {String} versionId The Docversion id
+ * @returns {String} JSON
+ * @public
+ */
+function versionNamedMessage(versionId) {
+	return JSON.stringify({ type: 'version.named', versionId: String(versionId) });
+}
+
+/**
+ * @method versionFailedMessage
+ * @param {String} code `invalid`, `forbidden`, `doc_locked` or `failed`
+ * @returns {String} JSON
+ * @public
+ */
+function versionFailedMessage(code) {
+	return JSON.stringify({ type: 'version.failed', code });
+}
+
+module.exports = {
+	CLOSE_EVENTS, accessMessage, deletedMessage, unsavedMessage, savedMessage, schemaMessage,
+	versionNamedMessage, versionFailedMessage
+};
