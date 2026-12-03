@@ -221,6 +221,8 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		stopOnSignals: false,
 		extensions: [hooks]
 	});
+	// Exposed so the lock state can be read (and asserted) from outside.
+	server.contentStore = store;
 	return server;
 }
 

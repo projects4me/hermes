@@ -1,4 +1,4 @@
-const { parseDocumentName, allowedEntities, canOpen, canWrite } = require('./access');
+const { parseDocumentName, allowedEntities, canOpen, canWrite, mayUpdate, isLocked } = require('./access');
 
 const REFUSED_STATUSES = new Set([401, 403, 404]);
 
@@ -24,7 +24,7 @@ class AccessDenied extends Error {
  * @method createAuthenticator
  * @param {Object} options
  * @param {Object} options.gaia Gaia client (createGaiaClient)
- * @returns {Function} Async function({token, documentName}) → `{userId, docId, projectId, canWrite}`
+ * @returns {Function} Async function({token, documentName}) → `{userId, docId, projectId, canWrite, mayUpdate, locked}`
  * @public
  */
 function createAuthenticator({ gaia }) {
@@ -54,7 +54,7 @@ function createAuthenticator({ gaia }) {
 	 * @param {Object} payload
 	 * @param {String} payload.token Gaia OAuth access token sent by the client
 	 * @param {String} payload.documentName Hocuspocus document name
-	 * @returns {Promise<{userId: String, docId: String, projectId: String, canWrite: Boolean}>}
+	 * @returns {Promise<{userId: String, docId: String, projectId: String, canWrite: Boolean, mayUpdate: Boolean, locked: Boolean}>}
 	 * @throws {AccessDenied} When the user may not open the doc
 	 * @throws {Error} When Gaia cannot be reached
 	 * @private
@@ -81,7 +81,9 @@ function createAuthenticator({ gaia }) {
 			userId: String(me?.data?.id),
 			docId,
 			projectId: String(projectId),
-			canWrite: canWrite(entities, doc)
+			canWrite: canWrite(entities, doc),
+			mayUpdate: mayUpdate(entities),
+			locked: isLocked(doc)
 		};
 	};
 }

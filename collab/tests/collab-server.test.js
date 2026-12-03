@@ -263,6 +263,22 @@ test('the access endpoint rejects a missing or wrong secret and changes nothing'
 	assert.ok(gaia.requests.filter((request) => request.path === '/api/v1/doc/doc-1').length === 1);
 });
 
+test('the lock state follows Gaia on load and after locked and unlocked notices', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t);
+	await connect(t, server, 'writer-a');
+	await connect(t, server, 'reader', 'doc:doc-locked');
+	assert.equal(server.contentStore.isLocked(DOC), false);
+	assert.equal(server.contentStore.isLocked('doc:doc-locked'), true);
+
+	gaia.addDoc('doc-1', { projectId: 'project-1', locked: true });
+	assert.equal((await notifyAccess(server, 'doc-1', 'locked')).status, 202);
+	await waitFor(() => server.contentStore.isLocked(DOC), 1000);
+
+	gaia.addDoc('doc-1', { projectId: 'project-1', locked: false });
+	assert.equal((await notifyAccess(server, 'doc-1', 'unlocked')).status, 202);
+	await waitFor(() => !server.contentStore.isLocked(DOC), 1000);
+});
+
 test('a lock makes open editors read-only within a second and tells them; an unlock restores editing', OPTIONS, async (t) => {
 	const { gaia, server } = await setup(t);
 	const a = await connect(t, server, 'writer-a');

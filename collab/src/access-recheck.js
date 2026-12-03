@@ -86,7 +86,9 @@ class AccessRecheck {
 			}
 			return;
 		}
+		this.store.setLocked(documentName, access.locked);
 		if (document.hasConnection(connection)) {
+			connection.context.mayUpdate = access.mayUpdate;
 			this.setAccess(documentName, connection, access.canWrite, reason);
 		}
 	}

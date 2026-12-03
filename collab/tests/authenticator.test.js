@@ -19,7 +19,7 @@ test('a writer opens doc:<id> with write access, checked with their own token', 
 
 	const access = await authenticate({ token: 'writer-token', documentName: 'doc:doc-1' });
 
-	assert.deepEqual(access, { userId: 'user-1', docId: 'doc-1', projectId: 'project-1', canWrite: true });
+	assert.deepEqual(access, { userId: 'user-1', docId: 'doc-1', projectId: 'project-1', canWrite: true, mayUpdate: true, locked: false });
 	assert.deepEqual(gaia.requests.map((request) => request.path), ['/api/v1/user/me', '/api/v1/doc/doc-1']);
 	assert.equal(gaia.requests[0].query.get('include'), 'aclPermissions');
 	assert.ok(gaia.requests.every((request) => request.headers.authorization === 'Bearer writer-token'));
@@ -76,6 +76,18 @@ test('a locked doc is read-only, even for a writer', async (t) => {
 	const access = await authenticate({ token: 'writer-token', documentName: 'doc:doc-locked' });
 
 	assert.equal(access.canWrite, false);
+	assert.equal(access.locked, true);
+	assert.equal(access.mayUpdate, true);
+});
+
+test('a reader is not locked out by the lock: mayUpdate is false and locked is false', async (t) => {
+	const { gaia, authenticate } = await setup(t);
+	gaia.addUser('reader-token', { id: 'user-5', permissions: READER });
+
+	const access = await authenticate({ token: 'reader-token', documentName: 'doc:doc-1' });
+
+	assert.equal(access.mayUpdate, false);
+	assert.equal(access.locked, false);
 });
 
 test('an unreachable Gaia fails the check without naming the token', async () => {
