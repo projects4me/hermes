@@ -113,6 +113,23 @@ next writer, and the last writer who left is kept so the final save still has a 
 
 Tokens and document content are never logged; log lines carry the doc id and Gaia status codes only.
 
+## Versions (ADR D-028)
+
+The server keeps a history of each doc in Gaia (contract §3.1). A version is a full snapshot of the doc
+(`Y.encodeStateAsUpdate`, base64): the server creates a `Docversionstate` (`state`, `byteSize`) and then the
+`Docversion` that lists it (`kind`, `schemaVersion` from Deltos), with a writer token and the same writer rotation as
+content saves. Versions of one doc are taken one after the other.
+
+- **Auto versions:** after `COLLAB_VERSION_IDLE_MS` (5 minutes by default) without changes, and when the last client
+  leaves (or before the doc is unloaded), but only if the doc changed since its last version and it is not locked.
+- **"Changed"** means changed since the last version taken in this session; the baseline at load is the loaded
+  state. Edits of an earlier session whose auto version was never saved (for example the server stopped first) get
+  no version of their own: they are in the next version taken after a new change. This is an accepted MVP gap.
+- **Failures:** a failed auto version is logged (doc name and Gaia status only) and retried with the same back-off
+  as content saves while the doc is in memory; it never blocks editing or the content save. The version taken
+  before unloading is tried once.
+- Named, restore and checkpoint versions and thinning (Gaia's) are not built yet.
+
 ## Schema (Deltos)
 
 The schema and the html/plain-text rendering come from the shared package Deltos (`projects4me/deltos`, pinned
@@ -153,6 +170,7 @@ version and ships its migration in Deltos; the collab server and Prometheus take
 | `COLLAB_ALLOWED_ORIGINS` | (empty: every origin) | Comma-separated browser origins allowed to open a WebSocket, e.g. `http://localhost:4200` |
 | `COLLAB_MAX_UPDATE_BYTES` | `524288` (512 KB) | Largest message a client may send |
 | `COLLAB_MAX_UPDATES_PER_SECOND` | `60` | Document and awareness updates per second per connection |
+| `COLLAB_VERSION_IDLE_MS` | `300000` (5 min) | Time without changes before an auto version is taken (see Versions) |
 
 ## Run
 
@@ -176,7 +194,8 @@ relay tests and then these.
 Per-doc sharing changes, comments and more than one instance.
 
 Proposed, not built yet, so no longer listed as out of scope but not in scope either: agents act on a doc through
-intents to this server, never as Yjs peers (ADR D-027); the server takes versions and does restores (ADR D-028);
+intents to this server, never as Yjs peers (ADR D-027); the server takes named and checkpoint versions and does
+restores (ADR D-028; auto versions are built, see Versions);
 the server and Prometheus share one editor schema (ADR D-029); and the server moves to its own repo once agent
 intents land (ADR D-030). The proposed contract for the first three (intent messages, read-set hash, leases,
 change feed, block ids, the proposed block, `schemaVersion`, versions and restore) is in

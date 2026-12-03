@@ -1,3 +1,5 @@
+const REFUSED_STATUSES = new Set([401, 403]);
+
 /**
  * The tokens of users who may write one doc, in the order the store tries
  * them: connected writers first (latest first), then writers who have left,
@@ -63,6 +65,30 @@ class WriterTokens {
 	 */
 	ordered() {
 		return [...new Set([...[...this.connected.values()].reverse(), ...this.gone])];
+	}
+
+	/**
+	 * This function runs `call(token)` with the first token Gaia accepts: a
+	 * token refused with 401 or 403 is dropped and the next one tried; any
+	 * other failure is thrown.
+	 *
+	 * @method firstAccepted
+	 * @param {Function} call async function(token)
+	 * @returns {Promise<{accepted: Boolean, value: *}>} `accepted` false when every token was refused
+	 * @public
+	 */
+	async firstAccepted(call) {
+		for (const token of this.ordered()) {
+			try {
+				return { accepted: true, value: await call(token) };
+			} catch (error) {
+				if (!REFUSED_STATUSES.has(error.status)) {
+					throw error;
+				}
+				this.drop(token);
+			}
+		}
+		return { accepted: false, value: undefined };
 	}
 }
 
