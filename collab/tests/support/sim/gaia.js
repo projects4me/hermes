@@ -118,9 +118,24 @@ class SimGaia {
 		if (!state) {
 			return null;
 		}
-		const ydoc = new Y.Doc();
-		Y.applyUpdate(ydoc, new Uint8Array(Buffer.from(state, 'base64')));
-		return contentOf(ydoc);
+		return textOfState(state);
+	}
+
+	/**
+	 * The doc's versions in the order Gaia created them: `{id, kind, name, restoredFromId, content}`, with
+	 * `content` the saved snapshot's text as `person.content()` gives it.
+	 */
+	versions(docId) {
+		return [...this.stub.versions.values()]
+			.filter((row) => row.attributes.docId === docId)
+			.map((row) => {
+				const stateRow = this.stub.versionStates.get(row.attributes.stateId);
+				if (!stateRow) {
+					throw new Error(`version ${row.id} has no stored state (stateId ${row.attributes.stateId})`);
+				}
+				const { kind, name, restoredFromId } = row.attributes;
+				return { id: row.id, kind, name, restoredFromId, content: textOfState(stateRow.attributes.state) };
+			});
 	}
 
 	/** Doccontent writes (POST and PATCH) Gaia received, in order. */
@@ -132,6 +147,13 @@ class SimGaia {
 	outage(status) {
 		this.stub.outage(status);
 	}
+}
+
+/** The text of a base64 Yjs state, as `person.content()` gives it. */
+function textOfState(state) {
+	const ydoc = new Y.Doc();
+	Y.applyUpdate(ydoc, new Uint8Array(Buffer.from(state, 'base64')));
+	return contentOf(ydoc);
 }
 
 module.exports = { SimGaia, GAIA_URL };

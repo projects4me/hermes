@@ -74,11 +74,10 @@ fragment (`default`: paragraphs holding text), with no browser and no ProseMirro
 | `delete(docId)` | Deletes the doc and makes the access call (`deleted`). |
 | `saved(docId)` | The Doccontent attributes Gaia holds (`state`, `html`, `plainText`, …), or null. |
 | `savedContent(docId)` | The saved Yjs state's text, in the same form as `person.content()`. |
+| `versions(docId)` | The doc's Docversions in creation order: `{id, kind, name, restoredFromId, content}`, `content` being the snapshot's text. |
 | `writes()` | The Doccontent POST and PATCH requests, in order. |
 | `outage(status)` | Gaia answers every call with this status; `null` ends it. |
 | `addUser`, `addDoc`, `stub` | The underlying stub, for anything else. |
-
-Versions are not in the stub yet. The server makes none so far; they come with the version issues.
 
 ## How it works
 
