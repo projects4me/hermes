@@ -7,7 +7,7 @@
     "start": "nodemon server.js",
     "test": "npm run test:relay && npm run test:collab",
     "test:relay": "cd tests && node --test",
-    "test:collab": "npm --prefix collab install --no-audit --no-fund && npm --prefix collab test"
+    "test:collab": "cd collab && npm install --no-audit --no-fund && npm test"
   },
   "dependencies": {
     "express": "^4.18.2",
