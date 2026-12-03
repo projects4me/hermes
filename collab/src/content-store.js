@@ -33,7 +33,7 @@ class ContentStore {
 	 *
 	 * @method open
 	 * @param {String} documentName
-	 * @param {{docId: String, projectId: String}} doc
+	 * @param {{docId: String, projectId: String, locked: Boolean}} doc
 	 * @public
 	 */
 	open(documentName, doc) {
@@ -49,11 +49,12 @@ class ContentStore {
 	 * @param {{docId: String, projectId: String}} doc
 	 * @public
 	 */
-	register(documentName, { docId, projectId }) {
+	register(documentName, { docId, projectId, locked }) {
 		if (!this.docs.has(documentName)) {
 			this.docs.set(documentName, {
 				docId,
 				projectId,
+				locked: locked === true,
 				contentId: null,
 				savedState: null,
 				renderedState: null,
@@ -72,6 +73,33 @@ class ContentStore {
 	 */
 	has(documentName) {
 		return this.docs.has(documentName);
+	}
+
+	/**
+	 * This function tells whether Gaia last said the doc is locked.
+	 *
+	 * @method isLocked
+	 * @param {String} documentName
+	 * @returns {Boolean} False for a doc that is not loaded
+	 * @public
+	 */
+	isLocked(documentName) {
+		return this.docs.get(documentName)?.locked === true;
+	}
+
+	/**
+	 * This function records the lock state from a Gaia answer.
+	 *
+	 * @method setLocked
+	 * @param {String} documentName
+	 * @param {Boolean} locked
+	 * @public
+	 */
+	setLocked(documentName, locked) {
+		const entry = this.docs.get(documentName);
+		if (entry) {
+			entry.locked = locked === true;
+		}
 	}
 
 	/**

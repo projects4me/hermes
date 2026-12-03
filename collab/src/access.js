@@ -67,7 +67,32 @@ function canOpen(entities) {
  * @public
  */
 function canWrite(entities, doc) {
-	return entities.has('doc.update') && !TRUE_VALUES.has(doc?.data?.attributes?.locked);
+	return mayUpdate(entities) && !isLocked(doc);
+}
+
+/**
+ * This function decides whether the user holds `doc.update`, ignoring the
+ * doc's lock, so a refusal can tell forbidden from doc_locked.
+ *
+ * @method mayUpdate
+ * @param {Set<String>} entities From allowedEntities()
+ * @returns {Boolean}
+ * @public
+ */
+function mayUpdate(entities) {
+	return entities.has('doc.update');
+}
+
+/**
+ * This function tells whether the doc is locked.
+ *
+ * @method isLocked
+ * @param {Object} doc JSON:API body of `GET /api/v1/doc/{id}`
+ * @returns {Boolean}
+ * @public
+ */
+function isLocked(doc) {
+	return TRUE_VALUES.has(doc?.data?.attributes?.locked);
 }
 
 /**
@@ -82,4 +107,4 @@ function documentNameOf(docId) {
 	return `doc:${docId}`;
 }
 
-module.exports = { parseDocumentName, documentNameOf, allowedEntities, canOpen, canWrite };
+module.exports = { parseDocumentName, documentNameOf, allowedEntities, canOpen, canWrite, mayUpdate, isLocked };
