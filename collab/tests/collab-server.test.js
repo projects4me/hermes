@@ -751,3 +751,195 @@ test('garbage and unknown stateless messages are ignored and only the type is lo
 	assert.ok(logs.some((message) => message.includes('"nope"')));
 	assert.ok(logs.every((message) => !message.includes('hunter2')));
 });
+
+function writeBlock(provider, content, blockId) {
+	const fragment = provider.document.getXmlFragment('default');
+	const paragraph = new Y.XmlElement('paragraph');
+	paragraph.setAttribute('blockId', blockId);
+	const xmlText = new Y.XmlText();
+	xmlText.insert(0, content);
+	paragraph.insert(0, [xmlText]);
+	fragment.insert(fragment.length, [paragraph]);
+}
+
+function messagesOf(provider, type) {
+	return provider.messages.filter((m) => m.type === type);
+}
+
+async function restoreReply(provider, count = 1) {
+	await waitFor(() => messagesOf(provider, 'restore.result').length >= count);
+	return messagesOf(provider, 'restore.result')[count - 1];
+}
+
+async function nameVersion(provider, name = 'Draft') {
+	const count = messagesOf(provider, 'version.named').length + 1;
+	request(provider, { type: 'version.name', name });
+	await waitFor(() => messagesOf(provider, 'version.named').length >= count);
+	return messagesOf(provider, 'version.named')[count - 1].versionId;
+}
+
+function liveDoc(server, name = DOC) {
+	return server.documents.get(name);
+}
+
+function liveFragment(server, name = DOC) {
+	return liveDoc(server, name).getXmlFragment('default');
+}
+
+test('restore applies a version as a minimal diff: unchanged blocks keep their Yjs items, meta stays, nobody is disconnected', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 300, versionIdleMs: 60000 });
+	const a = await connect(t, server, 'writer-a');
+	const b = await connect(t, server, 'writer-b');
+	writeBlock(a, 'kept paragraph', 'block-1');
+	writeBlock(a, 'old words', 'block-2');
+	await waitFor(() => liveFragment(server).length === 2);
+	const v1 = await nameVersion(a, 'Before');
+
+	a.document.transact(() => {
+		const second = a.document.getXmlFragment('default').get(1).get(0);
+		second.delete(0, 3);
+		second.insert(0, 'new');
+	});
+	writeBlock(a, 'added later', 'block-3');
+	a.document.getMap('meta').set('title', 'after v1');
+	await waitFor(() => liveFragment(server).length === 3 && liveDoc(server).getMap('meta').get('title') === 'after v1'
+		&& liveFragment(server).toString().includes('new words'));
+	const keptItem = liveFragment(server).get(0);
+	const keptText = keptItem.get(0);
+
+	request(a, { type: 'restore', versionId: v1, ref: 'r-1' });
+	const reply = await restoreReply(a);
+	await waitFor(() => messagesOf(b, 'restored').length === 1 && messagesOf(a, 'restored').length === 1);
+
+	const rows = [...gaia.versions.entries()];
+	assert.deepEqual(rows.map(([, row]) => row.attributes.kind), ['named', 'auto', 'restore']);
+	const [restoreId, restoreRow] = rows[2];
+	assert.deepEqual(reply, { type: 'restore.result', ref: 'r-1', ok: true, versionId: restoreId });
+	assert.equal(restoreRow.attributes.restoredFromId, v1);
+	assert.equal(versionCreates(gaia).at(-1).headers.authorization, 'Bearer writer-a');
+	assert.deepEqual(messagesOf(b, 'restored'), [{ type: 'restored', versionId: v1, by: 'user-a' }]);
+
+	const fragment = liveFragment(server);
+	assert.equal(fragment.length, 2);
+	assert.equal(fragment.get(0), keptItem);
+	assert.equal(fragment.get(0).get(0), keptText);
+	assert.equal(fragment.get(0).getAttribute('blockId'), 'block-1');
+	assert.equal(fragment.get(1).getAttribute('blockId'), 'block-2');
+	assert.match(fragment.toString(), /kept paragraph.*old words/);
+	assert.doesNotMatch(fragment.toString(), /added later|new words/);
+	assert.equal(liveDoc(server).getMap('meta').get('title'), 'after v1');
+
+	await waitFor(() => text(a) === fragment.toString() && text(b) === fragment.toString());
+	assert.deepEqual(a.closes, []);
+	assert.deepEqual(b.closes, []);
+	// Still editing after the restore.
+	write(b, 'after restore');
+	await waitFor(() => text(a).includes('after restore'));
+	// The content save and the render pick the restore up as a change.
+	await waitFor(() => /old words/.test(contentRow(gaia)?.html ?? ''));
+});
+
+test('a restore with no changes since its version takes no version before it', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000 });
+	const a = await connect(t, server, 'writer-a');
+	write(a, 'steady');
+	await waitFor(() => liveFragment(server).length === 1);
+	const v1 = await nameVersion(a);
+
+	request(a, { type: 'restore', versionId: v1, ref: 'r' });
+	assert.equal((await restoreReply(a)).ok, true);
+	assert.deepEqual(versionRows(gaia).map((row) => row.kind), ['named', 'restore']);
+});
+
+test('restore refuses a reader, a locked doc, an unknown version, a version of another doc and a newer schema', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000 });
+	gaia.addDoc('doc-2', { projectId: 'project-1' });
+	const writer = await connect(t, server, 'writer-a');
+	const reader = await connect(t, server, 'reader');
+	const lockedWriter = await connect(t, server, 'writer-a', 'doc:doc-locked');
+	write(writer, 'current');
+	await waitFor(() => liveFragment(server).length === 1);
+	const own = await nameVersion(writer);
+
+	const other = await connect(t, server, 'writer-a', 'doc:doc-2');
+	const otherVersion = await nameVersion(other);
+	const newer = new Y.Doc();
+	newer.getMap('meta').set('schemaVersion', 2);
+	const newerState = Buffer.from(Y.encodeStateAsUpdate(newer)).toString('base64');
+	const tooNew = gaia.addVersion({ docId: 'doc-1', state: newerState, schemaVersion: 2 });
+	const tooNewInState = gaia.addVersion({ docId: 'doc-1', state: newerState, schemaVersion: 1 });
+	const before = gaia.versions.size;
+
+	request(reader, { type: 'restore', versionId: own, ref: 'a' });
+	assert.deepEqual(await restoreReply(reader), { type: 'restore.result', ref: 'a', ok: false, code: 'forbidden' });
+	request(lockedWriter, { type: 'restore', versionId: own, ref: 'b' });
+	assert.deepEqual(await restoreReply(lockedWriter), { type: 'restore.result', ref: 'b', ok: false, code: 'doc_locked' });
+
+	const cases = [['missing', 'not_found'], [5, 'not_found'], [otherVersion, 'not_found'], [tooNew, 'schema_version'], [tooNewInState, 'schema_version']];
+	for (const [index, [versionId]] of cases.entries()) {
+		request(writer, { type: 'restore', versionId, ref: `c${index}` });
+	}
+	await waitFor(() => messagesOf(writer, 'restore.result').length === cases.length);
+	assert.deepEqual(messagesOf(writer, 'restore.result').map((m) => [m.ref, m.ok, m.code]),
+		cases.map(([, code], index) => [`c${index}`, false, code]));
+	assert.equal(gaia.versions.size, before);
+	assert.match(liveFragment(server).toString(), /current/);
+	assert.equal(messagesOf(writer, 'restored').length, 0);
+});
+
+test('a restore whose version cannot be saved answers versionId null and saves it later', OPTIONS, async (t) => {
+	const logger = silentLogger();
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000, saveRetryMs: [100] }, logger);
+	const a = await connect(t, server, 'writer-a');
+	write(a, 'once');
+	await waitFor(() => liveFragment(server).length === 1);
+	const v1 = await nameVersion(a);
+
+	gaia.failNextCreates(1, 500);
+	request(a, { type: 'restore', versionId: v1, ref: 'r' });
+	assert.deepEqual(await restoreReply(a), { type: 'restore.result', ref: 'r', ok: true, versionId: null });
+	await waitFor(() => gaia.versions.size === 2);
+	const restoreRow = versionRows(gaia)[1];
+	assert.equal(restoreRow.kind, 'restore');
+	assert.equal(restoreRow.restoredFromId, v1);
+	assert.ok(logger.errors.includes('collab: doc:doc-1 restore version not saved (gaia docversionstate create answered 500)'));
+	assert.ok(logger.errors.every((message) => !message.includes('writer-a') && !message.includes('once')));
+});
+
+test('a pending restore version is dropped when a later restore saves its own', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000, saveRetryMs: [300] }, silentLogger());
+	const a = await connect(t, server, 'writer-a');
+	write(a, 'one');
+	await waitFor(() => liveFragment(server).length === 1);
+	const v1 = await nameVersion(a);
+	write(a, 'two');
+	await waitFor(() => liveFragment(server).length === 2);
+	const v2 = await nameVersion(a);
+
+	gaia.failNextCreates(1, 500);
+	request(a, { type: 'restore', versionId: v1, ref: 'r1' });
+	assert.equal((await restoreReply(a)).versionId, null);
+	request(a, { type: 'restore', versionId: v2, ref: 'r2' });
+	await waitFor(() => messagesOf(a, 'restore.result').length === 2);
+	assert.notEqual(messagesOf(a, 'restore.result')[1].versionId, null);
+
+	await new Promise((resolve) => setTimeout(resolve, 600));
+	assert.equal(versionRows(gaia).filter((row) => row.restoredFromId === v1).length, 0);
+	assert.match(liveFragment(server).toString(), /two/);
+});
+
+test('a restore is refused with failed, and nothing restored, when the version before it cannot be saved', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000 }, silentLogger());
+	const a = await connect(t, server, 'writer-a');
+	write(a, 'first');
+	await waitFor(() => liveFragment(server).length === 1);
+	const v1 = await nameVersion(a);
+	write(a, 'second');
+	await waitFor(() => liveFragment(server).length === 2);
+
+	gaia.failNextCreates(10, 500);
+	request(a, { type: 'restore', versionId: v1, ref: 'r' });
+	assert.deepEqual(await restoreReply(a), { type: 'restore.result', ref: 'r', ok: false, code: 'failed' });
+	assert.match(liveFragment(server).toString(), /second/);
+	assert.equal(gaia.versions.size, 1);
+});

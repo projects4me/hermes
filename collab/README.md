@@ -73,6 +73,7 @@ Stateless Hocuspocus messages (`onStateless`), each a JSON string:
 | `{"type": "deleted"}` | The doc was deleted; the connection is closed right after. |
 | `{"type": "unsaved", "since": "2026-11-16T12:00:00.000Z"}` | Saving to Gaia has failed since `since`, for over 2 minutes. Also sent to clients that join while it lasts. |
 | `{"type": "saved"}` | Gaia took the changes again after an `unsaved`. |
+| `{"type": "restored", "versionId": "<id>", "by": "<user id>"}` | The doc was restored to version `versionId` by that user (`by` is null if the server has no user id for the requester; see `restore` below). Sent to every client of the doc, the requester too. |
 
 The server does not take back updates it dropped while a connection was read-only, and the client does not send
 them again. A client that changed its document while read-only should reload the doc (a new Y.Doc) before
@@ -88,6 +89,7 @@ after the other. Anything that is not JSON, not an object with a string `type`, 
 | Message | Reply |
 |---|---|
 | `{"type": "version.name", "name": "Draft 1"}` | `{"type": "version.named", "versionId": "<id>"}` or `{"type": "version.failed", "code": "<code>"}` |
+| `{"type": "restore", "versionId": "<id>", "ref": "<client-made id>"}` | `{"type": "restore.result", "ref": "…", "ok": true, "versionId": "<restore version id or null>"}` or `{"type": "restore.result", "ref": "…", "ok": false, "code": "<code>"}` |
 
 `version.name` takes a named version of the doc now, even if nothing changed, with the requester's token (so the
 requester is the author). `name` is trimmed and must be 1 to 200 characters. Failure codes:
@@ -100,6 +102,25 @@ requester is the author). `name` is trimmed and must be 1 to 200 characters. Fai
 | `failed` | Gaia refused or is down. Nothing is retried in the background; the person can ask again. |
 
 A successful named version is also the new "last version" baseline of auto versions.
+
+`restore` (contract §3.2) restores the doc to one of its versions without disconnecting anyone. The server reads the
+version with the requester's token, takes an `auto` version first if the doc changed since its last version (so the
+restore can be undone), then applies the version's editor content to the live `default` fragment as a minimal diff
+(y-prosemirror's fragment update, `src/fragment-restore.js`) in one Yjs transaction with origin `restore`.
+Unchanged blocks keep their Yjs items and block ids, so clients keep their cursor where its text survives and their
+undo history, and see the restore as one edit; `meta` and other shared types are not restored. The content save
+picks it up like any change. Then it takes a `restore` version (`restoredFromId` = the restored version) with the
+requester's token; if Gaia does not take it, the reply has `versionId: null` and the version is retried in the
+background like an auto version (writer tokens, back-off; only the latest restore of a doc). `ref` is echoed when
+it is a string of at most 200 characters, else `null`. Restores of one doc run one after the other. Failure codes:
+
+| Code | Meaning |
+|---|---|
+| `forbidden` | The requester may not update the doc (no `doc.update`, or a read-only connection). |
+| `doc_locked` | The doc is locked (also when it was locked while the restore ran). |
+| `not_found` | `versionId` is missing, not a string, unknown to Gaia for this token, or a version of another doc. |
+| `schema_version` | The version was written by a newer editor schema than the server's. An older one is migrated first. |
+| `failed` | Gaia could not be read, the version before the restore could not be saved (nothing is restored), or the version's content could not be applied. |
 
 Close codes:
 
@@ -152,7 +173,8 @@ content saves. Versions of one doc are taken one after the other.
   as content saves while the doc is in memory; it never blocks editing or the content save. The version taken
   before unloading is tried once.
 - **Named versions** are taken on request (`version.name`, see Client messages).
-- Restore and checkpoint versions and thinning (Gaia's) are not built yet.
+- **Restore versions** are taken right after a restore (`restore`, see Client messages).
+- Checkpoint versions and thinning (Gaia's) are not built yet.
 
 ## Schema (Deltos)
 
@@ -218,8 +240,8 @@ relay tests and then these.
 Per-doc sharing changes, comments and more than one instance.
 
 Proposed, not built yet, so no longer listed as out of scope but not in scope either: agents act on a doc through
-intents to this server, never as Yjs peers (ADR D-027); the server takes named and checkpoint versions and does
-restores (ADR D-028; auto versions are built, see Versions);
+intents to this server, never as Yjs peers (ADR D-027); the server takes checkpoint versions
+(ADR D-028; auto, named and restore versions and restores are built, see Versions);
 the server and Prometheus share one editor schema (ADR D-029); and the server moves to its own repo once agent
 intents land (ADR D-030). The proposed contract for the first three (intent messages, read-set hash, leases,
 change feed, block ids, the proposed block, `schemaVersion`, versions and restore) is in

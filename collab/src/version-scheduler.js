@@ -3,7 +3,8 @@
  * time without changes, when the last client leaves and before a doc is
  * unloaded, and only if the doc changed since its last version and is not
  * locked. A failed auto version is logged and retried with back-off; it never
- * blocks editing or the content save.
+ * blocks editing or the content save. A `restore` version that could not be
+ * saved right after its restore is retried the same way.
  */
 const { RenderScheduler } = require('./render-scheduler');
 
@@ -18,12 +19,16 @@ class VersionScheduler {
 	 * @param {Function} options.isLocked function(documentName), whether Gaia last said the doc is locked
 	 * @param {Number} options.idleMs Quiet time before an auto version
 	 * @param {Object} options.retry SaveRetry of its own, the back-off of failed auto versions
+	 * @param {Object} options.restoreRetry SaveRetry of its own, the back-off of failed restore versions
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ versions, isLocked, idleMs, retry, logger = console }) {
+	constructor({ versions, isLocked, idleMs, retry, restoreRetry, logger = console }) {
 		this.versions = versions;
 		this.isLocked = isLocked;
 		this.retry = retry;
+		this.restoreRetry = restoreRetry;
+		// Document name to the version id of the latest restore whose version is still to be saved.
+		this.pendingRestores = new Map();
 		this.logger = logger;
 		// The same per-doc idle timer the renders use, with its own timers.
 		this.idle = new RenderScheduler({ idleMs, onIdle: (documentName, document) => this.tryAuto(documentName, document) });
@@ -93,7 +98,68 @@ class VersionScheduler {
 	forget(documentName) {
 		this.idle.cancel(documentName);
 		this.retry.cancel(documentName);
+		this.restoreRetry.cancel(documentName);
+		this.pendingRestores.delete(documentName);
 		this.versions.forget(documentName);
+	}
+
+	/**
+	 * This function retries, with back-off and the doc's writer tokens, the
+	 * `restore` version of a restore whose version could not be saved. Only
+	 * the latest restore of a doc is kept; the version holds the doc as it is
+	 * when the retry runs.
+	 *
+	 * @method retryRestore
+	 * @param {String} documentName
+	 * @param {Y.Doc} document
+	 * @param {String} restoredFromId The version that was restored
+	 * @public
+	 */
+	retryRestore(documentName, document, restoredFromId) {
+		if (!this.versions.isOpen(documentName, document)) {
+			return;
+		}
+		this.pendingRestores.set(documentName, restoredFromId);
+		this.restoreRetry.schedule(documentName, false, () => this.tryRestore(documentName, document));
+	}
+
+	/**
+	 * This function drops the pending restore version of a doc, because a
+	 * later restore saved its own version and supersedes it.
+	 *
+	 * @method clearRestore
+	 * @param {String} documentName
+	 * @public
+	 */
+	clearRestore(documentName) {
+		this.restoreRetry.cancel(documentName);
+		this.pendingRestores.delete(documentName);
+	}
+
+	/**
+	 * @method tryRestore
+	 * @param {String} documentName
+	 * @param {Y.Doc} document
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async tryRestore(documentName, document) {
+		const restoredFromId = this.pendingRestores.get(documentName);
+		if (restoredFromId === undefined || !this.versions.isOpen(documentName, document)) {
+			return;
+		}
+		try {
+			await this.versions.take(documentName, document, { kind: 'restore', restoredFromId });
+			if (this.pendingRestores.get(documentName) === restoredFromId) {
+				this.pendingRestores.delete(documentName);
+				this.restoreRetry.cancel(documentName);
+			}
+		} catch (error) {
+			this.logger.error(`collab: ${documentName} restore version not saved (${error.message})`);
+		}
+		if (this.pendingRestores.has(documentName)) {
+			this.restoreRetry.schedule(documentName, false, () => this.tryRestore(documentName, document));
+		}
 	}
 
 	/**

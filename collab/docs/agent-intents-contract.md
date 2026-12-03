@@ -454,6 +454,10 @@ Each version is a full snapshot of the Y.Doc (`Y.encodeStateAsUpdate`, base64), 
 | `checkpoint` | When an agent session opens, before `ready` is sent, if the doc changed since its last version; otherwise the last version is reused. Its id is `ready.checkpointVersionId` (§1.2) |
 | `restore` | Right after a restore is applied (§3.2) |
 
+The write is two steps: the server first creates the snapshot as a `Docversionstate` (`docId`, `projectId`,
+`state`, `byteSize`) and then the `Docversion` that lists it (`stateId`); Gaia copies `byteSize` from the state
+row. If the second step fails, the retry reuses the saved `Docversionstate` instead of writing a second one.
+
 Fields the server writes: `docId`, `kind`, `name` (named only), `state`, `byteSize` (length of the base64 state),
 `schemaVersion`, `requestId` (checkpoint: the `Docassist` id), `restoredFromId` (restore). The author is the
 token's user (Gaia's `createdUser`); for a named version and a restore that is the person who asked. Thinning and

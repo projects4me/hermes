@@ -204,6 +204,17 @@ function createStubGaia() {
 			failCreates = count;
 			failCreatesStatus = status;
 		},
+		/** Adds a version with its snapshot as if Gaia had it already; returns its id. */
+		addVersion({ docId, state, schemaVersion = 1, kind = 'auto' }) {
+			const stateRow = { id: `vstate-${nextVersionStateId++}`, attributes: { docId, projectId: 'project-1', state, byteSize: state.length } };
+			versionStates.set(stateRow.id, stateRow);
+			const row = {
+				id: `version-${nextVersionId++}`,
+				attributes: { docId, projectId: 'project-1', stateId: stateRow.id, kind, name: null, restoredFromId: null, schemaVersion, byteSize: state.length }
+			};
+			versions.set(row.id, row);
+			return row.id;
+		},
 		failNextVersionRows(count) {
 			failVersionRows = count;
 		},

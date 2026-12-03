@@ -93,7 +93,47 @@ function versionFailedMessage(code) {
 	return JSON.stringify({ type: 'version.failed', code });
 }
 
+/**
+ * This function returns the requester's answer to a `restore` that was
+ * applied. `versionId` is the restore version, null when it could not be
+ * saved yet (it is retried in the background).
+ *
+ * @method restoreDoneMessage
+ * @param {String|null} ref The requester's ref
+ * @param {String|null} versionId
+ * @returns {String} JSON
+ * @public
+ */
+function restoreDoneMessage(ref, versionId) {
+	return JSON.stringify({ type: 'restore.result', ref, ok: true, versionId: versionId === null ? null : String(versionId) });
+}
+
+/**
+ * @method restoreFailedMessage
+ * @param {String|null} ref The requester's ref
+ * @param {String} code `forbidden`, `doc_locked`, `not_found`, `schema_version` or `failed`
+ * @returns {String} JSON
+ * @public
+ */
+function restoreFailedMessage(ref, code) {
+	return JSON.stringify({ type: 'restore.result', ref, ok: false, code });
+}
+
+/**
+ * This function returns the message telling every client of the doc that
+ * it was restored.
+ *
+ * @method restoredMessage
+ * @param {String} versionId The version that was restored
+ * @param {String} by The requester's user id; null when the connection has none
+ * @returns {String} JSON
+ * @public
+ */
+function restoredMessage(versionId, by) {
+	return JSON.stringify({ type: 'restored', versionId: String(versionId), by: by == null ? null : String(by) });
+}
+
 module.exports = {
 	CLOSE_EVENTS, accessMessage, deletedMessage, unsavedMessage, savedMessage, schemaMessage,
-	versionNamedMessage, versionFailedMessage
+	versionNamedMessage, versionFailedMessage, restoreDoneMessage, restoreFailedMessage, restoredMessage
 };
