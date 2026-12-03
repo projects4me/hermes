@@ -21,6 +21,7 @@ function createStubGaia() {
 	let nextVersionId = 1;
 	let failCreates = 0;
 	let failCreatesStatus = 500;
+	let failVersionRows = 0;
 	const requests = [];
 	let nextContentId = 1;
 	let outageStatus = null;
@@ -140,6 +141,10 @@ function createStubGaia() {
 				versionStates.set(row.id, row);
 				return reply(201, { data: { type: 'docversionstate', id: row.id, attributes: { ...row.attributes } } });
 			}
+			if (failVersionRows > 0) {
+				failVersionRows--;
+				return reply(500, { errors: [{}] });
+			}
 			if (!validVersion(attributes)) {
 				return reply(422, { errors: [{ status: '422' }] });
 			}
@@ -198,6 +203,9 @@ function createStubGaia() {
 		failNextCreates(count, status = 500) {
 			failCreates = count;
 			failCreatesStatus = status;
+		},
+		failNextVersionRows(count) {
+			failVersionRows = count;
 		},
 		allowWrites(token) {
 			refusedWriters.delete(token);

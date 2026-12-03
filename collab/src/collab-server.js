@@ -11,6 +11,8 @@ const { RenderScheduler } = require('./render-scheduler');
 const { SavePolicy } = require('./save-policy');
 const { SaveHealth } = require('./save-health');
 const { SaveRetry } = require('./save-retry');
+const { VersionStore } = require('./version-store');
+const { VersionScheduler } = require('./version-scheduler');
 const { AccessRecheck } = require('./access-recheck');
 const { UpdateLimits } = require('./update-limits');
 const { SchemaGate } = require('./schema-gate');
@@ -26,7 +28,8 @@ const DEFAULT_TIMINGS = {
 	connectionTimeoutMs: 30000,
 	finalSaveRetryMs: [1000, 5000],
 	saveRetryMs: [1000, 2000, 5000, 10000, 30000],
-	unsavedAfterMs: 120000
+	unsavedAfterMs: 120000,
+	versionIdleMs: 300000
 };
 
 /**
@@ -54,14 +57,16 @@ function handled() {
  * @param {Object} [options.limits] `maxUpdateBytes`, `maxUpdatesPerSecond`
  * @param {Object} [options.timings] `debounceMs`, `maxDebounceMs`, `renderIdleMs`, `connectionTimeoutMs`,
  *   `finalSaveRetryMs` (waits before each retry of the save made before a doc is unloaded),
- *   `saveRetryMs` (back-off of a failed save), `unsavedAfterMs` (failing time before clients are told)
+ *   `saveRetryMs` (back-off of a failed save and of a failed auto version), `unsavedAfterMs` (failing time
+ *   before clients are told), `versionIdleMs` (quiet time before an auto version)
  * @param {Object} [options.logger] console-like logger
  * @returns {Hocuspocus}
  * @public
  */
 function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits = {}, timings = {}, logger = console }) {
 	const {
-		debounceMs, maxDebounceMs, renderIdleMs, connectionTimeoutMs, finalSaveRetryMs, saveRetryMs, unsavedAfterMs
+		debounceMs, maxDebounceMs, renderIdleMs, connectionTimeoutMs, finalSaveRetryMs, saveRetryMs, unsavedAfterMs,
+		versionIdleMs
 	} = { ...DEFAULT_TIMINGS, ...timings };
 	const gaia = createGaiaClient({ gaiaUrl });
 	const authenticate = createAuthenticator({ gaia });
@@ -77,6 +82,13 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 	const health = new SaveHealth({ unsavedAfterMs, notify: broadcast });
 	const retry = new SaveRetry({ retryMs: saveRetryMs });
 	const saves = new SavePolicy({ store, finalSaveRetryMs, retry, health, logger });
+	const versions = new VersionScheduler({
+		versions: new VersionStore({ gaia, targets: store }),
+		isLocked: (documentName) => store.isLocked(documentName),
+		idleMs: versionIdleMs,
+		retry: new SaveRetry({ retryMs: saveRetryMs }),
+		logger
+	});
 
 	const routes = createRoutes({
 		secret,
@@ -153,6 +165,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 				store.forget(documentName);
 				return;
 			}
+			versions.open(documentName, document);
 			await saveMigration(documentName, document, socketId, context);
 		},
 
@@ -177,6 +190,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		async onChange({ documentName, document, socketId }) {
 			if (socketId) {
 				renders.changed(documentName, document);
+				versions.changed(documentName, document);
 			}
 		},
 
@@ -187,8 +201,14 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			await saves.trySave(documentName, document, false);
 		},
 
-		async onDisconnect({ documentName, socketId }) {
+		async onDisconnect({ documentName, socketId, document }) {
 			store.leave(documentName, socketId);
+			if (document && document.getConnectionsCount() === 0 && !schemas.isRefused(documentName)) {
+				// Not awaited, so the unload is not held up; the version before unload queues behind it.
+				versions.lastLeft(documentName, document).catch((error) => {
+					logger.error(`collab: ${documentName} auto version not saved (${error.message})`);
+				});
+			}
 		},
 
 		async beforeUnloadDocument({ instance, documentName }) {
@@ -198,6 +218,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			}
 			renders.cancel(documentName);
 			await saves.saveBeforeUnload(documentName, document);
+			await versions.beforeUnload(documentName, document);
 		},
 
 		async afterUnloadDocument({ instance, documentName }) {
@@ -206,6 +227,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			}
 			renders.cancel(documentName);
 			saves.forget(documentName);
+			versions.forget(documentName);
 			store.forget(documentName);
 			schemas.forget(documentName);
 		}

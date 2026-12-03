@@ -6,7 +6,8 @@ const LIMITS = { maxUpdateBytes: 512 * 1024, maxUpdatesPerSecond: 60 };
 
 test('GAIA_URL is required and loses its trailing slash; the port defaults to 1234', () => {
 	assert.deepEqual(loadConfig({ GAIA_URL: 'http://gaia:8080/' }), {
-		gaiaUrl: 'http://gaia:8080', port: 1234, secret: DEV_SECRET, allowedOrigins: [], limits: LIMITS
+		gaiaUrl: 'http://gaia:8080', port: 1234, secret: DEV_SECRET, allowedOrigins: [], limits: LIMITS,
+		timings: { versionIdleMs: 300000 }
 	});
 	assert.equal(loadConfig({ GAIA_URL: 'https://gaia.test', COLLAB_PORT: '4321' }).port, 4321);
 	assert.throws(() => loadConfig({}), /GAIA_URL/);
@@ -31,4 +32,10 @@ test('allowed origins and limits are read from the environment', () => {
 	assert.deepEqual(config.allowedOrigins, ['http://a.test', 'http://b.test']);
 	assert.deepEqual(config.limits, { maxUpdateBytes: 1024, maxUpdatesPerSecond: 10 });
 	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_MAX_UPDATE_BYTES: '0' }), /COLLAB_MAX_UPDATE_BYTES/);
+});
+
+test('COLLAB_VERSION_IDLE_MS is read from the environment and must be a positive integer', () => {
+	assert.equal(loadConfig({ GAIA_URL: 'http://gaia', COLLAB_VERSION_IDLE_MS: '60000' }).timings.versionIdleMs, 60000);
+	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_VERSION_IDLE_MS: '0' }), /COLLAB_VERSION_IDLE_MS/);
+	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_VERSION_IDLE_MS: 'soon' }), /COLLAB_VERSION_IDLE_MS/);
 });

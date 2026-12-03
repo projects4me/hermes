@@ -567,3 +567,104 @@ test('a doc written by a newer schema is refused with 4409 and never saved', OPT
 	assert.equal(contentRow(gaia).state, state);
 	assert.ok(logger.errors.includes('collab: doc:doc-1 refused, schema version 2 is newer than 1'));
 });
+
+function versionRows(gaia) {
+	return [...gaia.versions.values()].map((row) => row.attributes);
+}
+
+function versionCreates(gaia) {
+	return gaia.requests.filter((request) => request.method === 'POST' && request.path.startsWith('/api/v1/docversion'));
+}
+
+test('an auto version is taken after the idle time when the doc changed, and none without changes', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 300 });
+	const writer = await connect(t, server, 'writer-a');
+	await sleep(500);
+	assert.equal(gaia.versions.size, 0);
+
+	write(writer, 'first draft');
+	await waitFor(() => gaia.versions.size === 1);
+	const [version] = versionRows(gaia);
+	const state = gaia.versionStates.get(version.stateId).attributes;
+	assert.equal(version.kind, 'auto');
+	assert.equal(version.docId, 'doc-1');
+	assert.equal(version.schemaVersion, 1);
+	assert.equal(state.byteSize, state.state.length);
+	const ydoc = new Y.Doc();
+	Y.applyUpdate(ydoc, Buffer.from(state.state, 'base64'));
+	assert.match(ydoc.getXmlFragment('default').toString(), /first draft/);
+
+	await sleep(600);
+	assert.equal(gaia.versions.size, 1);
+});
+
+test('an auto version is taken when the last client leaves if the doc changed, and not otherwise', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, versionIdleMs: 60000 });
+	const writer = await connect(t, server, 'writer-a');
+	write(writer, 'leaving words');
+	writer.close();
+	await waitFor(() => gaia.versions.size === 1 && server.getDocumentsCount() === 0);
+	assert.equal(versionRows(gaia)[0].kind, 'auto');
+
+	const again = await connect(t, server, 'writer-a');
+	again.close();
+	await waitFor(() => server.getDocumentsCount() === 0);
+	await sleep(200);
+	assert.equal(gaia.versions.size, 1);
+});
+
+test('no auto version is taken while the doc is locked', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, versionIdleMs: 1000 });
+	const writer = await connect(t, server, 'writer-a');
+	write(writer, 'before the lock');
+	gaia.lockDoc('doc-1', true);
+	assert.equal((await notifyAccess(server, 'doc-1', 'locked')).status, 202);
+	await waitFor(() => server.contentStore.isLocked(DOC), 1000);
+
+	await sleep(1200);
+	writer.close();
+	await waitFor(() => server.getDocumentsCount() === 0);
+	await sleep(200);
+	assert.equal(gaia.versions.size, 0);
+	assert.equal(versionCreates(gaia).length, 0);
+});
+
+test('a failed auto version is logged and retried until Gaia takes it; content saves go on', OPTIONS, async (t) => {
+	const logger = silentLogger();
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 200, saveRetryMs: [100] }, logger);
+	const writer = await connect(t, server, 'writer-a');
+	gaia.failNextCreates(2, 500);
+
+	write(writer, 'retried');
+	await waitFor(() => gaia.versions.size === 1);
+	assert.ok(logger.errors.includes('collab: doc:doc-1 auto version not saved (gaia docversionstate create answered 500)'));
+	assert.ok(logger.errors.every((message) => !message.includes('writer-a') && !message.includes('retried')));
+	assert.match(Buffer.from(contentRow(gaia).state, 'base64').toString('latin1'), /retried/);
+	assert.equal(gaia.versionStates.size, 1);
+});
+
+test('a retried auto version reuses the snapshot already saved when only the version row failed', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 200, saveRetryMs: [100] }, silentLogger());
+	const writer = await connect(t, server, 'writer-a');
+	gaia.failNextVersionRows(1);
+
+	write(writer, 'once');
+	await waitFor(() => gaia.versions.size === 1);
+	assert.equal(gaia.versionStates.size, 1);
+});
+
+test('an auto version is written with the next writer when Gaia refuses a token with 403', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 600 });
+	const a = await connect(t, server, 'writer-a');
+	await connect(t, server, 'writer-b');
+
+	write(a, 'rotated');
+	// The content save (latest writer first) goes through before the token is refused.
+	await waitFor(() => contentRow(gaia)?.state);
+	gaia.refuseWrites('writer-b', 403);
+	await waitFor(() => gaia.versions.size === 1);
+
+	const tokens = versionCreates(gaia).map((request) => request.headers.authorization);
+	assert.deepEqual(tokens, ['Bearer writer-b', 'Bearer writer-a', 'Bearer writer-a']);
+	assert.equal(gaia.versionStates.size, 1);
+});

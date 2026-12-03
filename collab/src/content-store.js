@@ -9,8 +9,6 @@ const { WriterTokens } = require('./writer-tokens');
 const { renderContent } = require('deltos');
 const { upsertContent } = require('./doccontent-upsert');
 
-const REFUSED_STATUSES = new Set([401, 403]);
-
 /**
  * @class ContentStore
  * @public
@@ -247,19 +245,28 @@ class ContentStore {
 	 * @private
 	 */
 	async writeWithAnyWriter(entry, attributes) {
-		for (const token of entry.writers.ordered()) {
-			try {
-				entry.contentId = await upsertContent(this.gaia, token, entry, attributes);
-				return true;
-			} catch (error) {
-				if (!REFUSED_STATUSES.has(error.status)) {
-					throw error;
-				}
-				entry.writers.drop(token);
-			}
+		const { accepted, value } = await entry.writers.firstAccepted((token) => upsertContent(this.gaia, token, entry, attributes));
+		if (!accepted) {
+			this.logger.error(`collab: doc ${entry.docId} not saved, no writer token was accepted`);
+			return false;
 		}
-		this.logger.error(`collab: doc ${entry.docId} not saved, no writer token was accepted`);
-		return false;
+		entry.contentId = value;
+		return true;
+	}
+
+	/**
+	 * This function gives what a version of the doc is written with: its ids
+	 * and its writer tokens (shared, so a token refused by one is not tried
+	 * by the other).
+	 *
+	 * @method versionTarget
+	 * @param {String} documentName
+	 * @returns {{docId: String, projectId: String, writers: WriterTokens}|null} Null for a doc that is not loaded
+	 * @public
+	 */
+	versionTarget(documentName) {
+		const entry = this.docs.get(documentName);
+		return entry ? { docId: entry.docId, projectId: entry.projectId, writers: entry.writers } : null;
 	}
 }
 

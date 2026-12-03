@@ -1,6 +1,7 @@
 const { DEFAULT_MAX_UPDATE_BYTES, DEFAULT_MAX_UPDATES_PER_SECOND } = require('./update-limits');
 
 const DEFAULT_PORT = 1234;
+const DEFAULT_VERSION_IDLE_MS = 300000;
 const DEV_SECRET = 'collab-dev-secret';
 const LOCAL_ENVS = ['development', 'test'];
 
@@ -53,12 +54,13 @@ function readSecret(env) {
  * This function reads the collab server's configuration from the
  * environment: `GAIA_URL` (required), `COLLAB_PORT` (1234 by default),
  * `COLLAB_SECRET`, `COLLAB_ALLOWED_ORIGINS` (comma-separated, empty allows
- * every origin), `COLLAB_MAX_UPDATE_BYTES` and `COLLAB_MAX_UPDATES_PER_SECOND`.
+ * every origin), `COLLAB_MAX_UPDATE_BYTES`, `COLLAB_MAX_UPDATES_PER_SECOND` and
+ * `COLLAB_VERSION_IDLE_MS` (quiet time before an auto version, 5 minutes by default).
  *
  * @method loadConfig
  * @param {Object} [env] Environment variables
  * @returns {{gaiaUrl: String, port: Number, secret: String, allowedOrigins: String[],
- *   limits: {maxUpdateBytes: Number, maxUpdatesPerSecond: Number}}}
+ *   limits: {maxUpdateBytes: Number, maxUpdatesPerSecond: Number}, timings: {versionIdleMs: Number}}}
  * @throws {Error} When a variable is missing or invalid
  * @public
  */
@@ -79,6 +81,9 @@ function loadConfig(env = process.env) {
 		limits: {
 			maxUpdateBytes: positiveInteger(env, 'COLLAB_MAX_UPDATE_BYTES', DEFAULT_MAX_UPDATE_BYTES),
 			maxUpdatesPerSecond: positiveInteger(env, 'COLLAB_MAX_UPDATES_PER_SECOND', DEFAULT_MAX_UPDATES_PER_SECOND)
+		},
+		timings: {
+			versionIdleMs: positiveInteger(env, 'COLLAB_VERSION_IDLE_MS', DEFAULT_VERSION_IDLE_MS)
 		}
 	};
 }
