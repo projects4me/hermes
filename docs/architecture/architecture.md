@@ -181,6 +181,8 @@ drops its own echo.
 | `HERMES_ENROLLMENT_POLL_MS` | `5000` | Wait between enrollment polls |
 | `HERMES_IDENTITY_RETRY_MS` | `60000` | Wait before retrying a failed enrollment, token or rotation |
 | `HERMES_SECRET_ROTATION_MS` | `604800000` (7 days) | Secret age at which Hermes rotates it |
+| `HERMES_SCHEDULES` | unset (on) | `off` stops Hermes ticking Gaia's schedules (D-031); they are also off without the service identity |
+| `HERMES_SCHEDULE_INTERVALS` | unset | `name=seconds,…` overrides a schedule's interval; must be a whole multiple of its default in `src/contract/schedules.js`; an unknown name stops Hermes at start |
 
 Local compose runs two Hermes services: `hermes` on `:9000` (auth against OG Gaia `:8080`) and `hermes-test` on `:9001` (auth against `gaia-test` `:8081`) for api-tester live mode.
 
@@ -196,6 +198,10 @@ Deploy settings (the helm chart, `values-dev.yaml`, lives on the OVH server, not
 4. **Gaia must expose** `POST /api/v1/serviceenrollment`, `GET /api/v1/serviceenrollment/{id}`, `POST /api/v1/token` and `PATCH /api/v1/serviceclient/{id}`. Until it does, Hermes only logs the retry.
 5. **Tuning (optional).** `HERMES_ENROLLMENT_POLL_MS`, `HERMES_IDENTITY_RETRY_MS`, `HERMES_SECRET_ROTATION_MS`: see the Config table.
 6. **Secrets.** The secret, token and poll token are never logged; keep the credential file out of images and backups you share.
+
+## Schedules
+
+Hermes is Gaia's clock (D-031, Gaia Schedules D-001). For every schedule in `src/contract/schedules.js` it posts `POST {GAIA_URL}/api/v1/scheduletick` with its service token at each interval boundary, with the body `{"data": {"type": "scheduletick", "attributes": {"name": "docs.reconcile", "slot": "2026-12-03T10:00:00Z"}}}`. The slot is the boundary itself (whole multiples of the interval since the Unix epoch, UTC), so every replica posts the same slot and Gaia records it once (a repeat answers 409, logged at debug). A failed tick (no token yet, Gaia down or erroring) is logged as `Hermes schedule <name> <slot>: skipped, ...` with the status only and not retried; the next tick covers it. The allowlist must match Gaia's `docs/generated/schedules.json` (names and intervals); CI checks it with `scripts/check-schedule-registry.js`. The Hermes service client needs the `scheduletick.create` scope (new hermes enrollments get it; an existing client needs it added in Gaia).
 
 ## Key files
 

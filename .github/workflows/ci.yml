@@ -34,3 +34,7 @@ jobs:
     - name: Check event allowlist against Gaia event registry
       run: |
         node scripts/check-event-registry.js https://raw.githubusercontent.com/projects4me/gaia/dev/docs/generated/events.json
+
+    - name: Check schedule allowlist against Gaia schedule registry
+      run: |
+        node scripts/check-schedule-registry.js https://raw.githubusercontent.com/projects4me/gaia/dev/docs/generated/schedules.json

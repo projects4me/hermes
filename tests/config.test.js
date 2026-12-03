@@ -109,3 +109,25 @@ test('service identity is off without a credential file and reads its env when s
 	assert.equal(identity.pollIntervalMs, 2000);
 	assert.equal(identity.rotationIntervalMs, 7 * 24 * 60 * 60 * 1000);
 });
+
+test('schedules are on by default with the allowlist intervals, and off with HERMES_SCHEDULES=off', () => {
+	assert.deepEqual(loadConfig({}).schedules, { enabled: true, list: [{ name: 'docs.reconcile', intervalSeconds: 3600 }] });
+	assert.equal(loadConfig({ HERMES_SCHEDULES: 'off' }).schedules.enabled, false);
+	assert.equal(loadConfig({ HERMES_SCHEDULES: ' OFF ' }).schedules.enabled, false);
+});
+
+test('HERMES_SCHEDULE_INTERVALS sets an interval per name and a bad entry stops the start', () => {
+	assert.deepEqual(
+		loadConfig({ HERMES_SCHEDULE_INTERVALS: 'docs.reconcile=7200' }).schedules.list,
+		[{ name: 'docs.reconcile', intervalSeconds: 7200 }]
+	);
+	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'docs.unknown=3600' }), /unknown schedule "docs.unknown"/);
+	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'docs.reconcile=60' }), /whole multiple of 3600/);
+	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'docs.reconcile' }), /must be name=seconds/);
+});
+
+test('HERMES_SCHEDULES=off does not read the intervals, and a name given twice or an inherited name is refused', () => {
+	assert.deepEqual(loadConfig({ HERMES_SCHEDULES: 'off', HERMES_SCHEDULE_INTERVALS: 'nonsense' }).schedules, { enabled: false, list: [] });
+	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'docs.reconcile=3600,docs.reconcile=7200' }), /more than once/);
+	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'constructor=3600' }), /unknown schedule "constructor"/);
+});

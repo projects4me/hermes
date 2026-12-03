@@ -322,6 +322,17 @@ are out of scope here.
 
 ---
 
+### D-031 — Hermes is Gaia's clock for named schedules
+
+| | |
+|---|---|
+| Status | Accepted (ah-5296) |
+| Decision | Hermes posts a tick for each named schedule at every interval boundary: `POST {GAIA_URL}/api/v1/scheduletick` with its service token (D-019) and `{"name", "slot"}` as JSON:API attributes, where `slot` is the boundary in UTC to the second (Gaia Schedules D-001). The names and default intervals are the allowlist `src/contract/schedules.js`, kept in step with Gaia's `app/metadata/schedules.php` (exported as `docs/generated/schedules.json`; CI runs `scripts/check-schedule-registry.js`), like the event allowlist. `HERMES_SCHEDULE_INTERVALS` may set a longer interval per name, a whole multiple of the default so every slot stays on Gaia's interval; an unknown name or another interval stops Hermes at start. Schedules are off with `HERMES_SCHEDULES=off` or without a service identity. The ticker (`src/schedules/ticker.js`) decides when; the gateway (`src/auth/gaia-schedule-client.js`) does the HTTP call. |
+| Rationale | Gaia has periodic work and no cron; Hermes already runs all the time and holds a Gaia service token. A tick carries only a name and a slot, so D-001 holds: Hermes knows no domain logic and stores nothing. Posting the boundary as the slot makes every replica post the same tick, so Gaia's unique (name, slot) dedupes them without leader election. |
+| Implications | Fail open: a tick that cannot be posted (no token yet, Gaia down or erroring) is logged with name, slot and status only and skipped, with no retry or replay; Gaia's handlers catch up on the next tick. A 409 (slot already recorded) is logged at debug. Ticks fire on boundaries only, so after a restart the first tick waits for the next boundary. The Hermes service client needs the `scheduletick.create` scope. Adding a schedule changes both allowlists together, with an ADR entry in Gaia's schedules decisions. |
+
+---
+
 ## Open questions
 
 - Replace `projectId: "user:…"` with a real `scope` field (requires Gaia + Prometheus).
