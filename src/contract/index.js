@@ -20,6 +20,7 @@ const {
 const { validateEventEnvelope } = require('./envelope');
 const { validateIntentsSet } = require('./intents');
 const { validationErrors } = require('./errors');
+const { SCHEDULE_ALLOWLIST } = require('./schedules');
 
 module.exports = {
 	PROTOCOL_VERSION,
@@ -38,5 +39,6 @@ module.exports = {
 	userIdFromScope,
 	validateIntentsSet,
 	validateEventEnvelope,
-	validationErrors
+	validationErrors,
+	SCHEDULE_ALLOWLIST
 };

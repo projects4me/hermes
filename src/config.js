@@ -1,4 +1,5 @@
 const os = require('os');
+const { loadScheduleConfig } = require('./schedules/schedule-config');
 
 const DEV_SECRET = 'hermes-dev-secret';
 const LOCAL_ENVS = ['development', 'test'];
@@ -119,7 +120,8 @@ function loadConfig(env = process.env) {
 			pollIntervalMs: positiveInteger(env.HERMES_ENROLLMENT_POLL_MS, 5000),
 			retryDelayMs: positiveInteger(env.HERMES_IDENTITY_RETRY_MS, 60000),
 			rotationIntervalMs: positiveInteger(env.HERMES_SECRET_ROTATION_MS, 7 * 24 * 60 * 60 * 1000)
-		}
+		},
+		schedules: loadScheduleConfig(env)
 	};
 }
 
