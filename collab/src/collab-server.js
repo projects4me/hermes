@@ -18,6 +18,8 @@ const { UpdateLimits } = require('./update-limits');
 const { SchemaGate } = require('./schema-gate');
 const { StatelessRouter } = require('./stateless-router');
 const { createNameVersionHandler } = require('./handlers/name-version');
+const { createRestoreHandler } = require('./handlers/restore');
+const { RESTORE_ORIGIN } = require('./fragment-restore');
 const { CLOSE_EVENTS, schemaMessage } = require('./client-messages');
 const { createRoutes } = require('./http/routes');
 const { isOriginAllowed, refuseUpgrade } = require('./origin-policy');
@@ -91,8 +93,10 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		isLocked,
 		idleMs: versionIdleMs,
 		retry: new SaveRetry({ retryMs: saveRetryMs }),
+		restoreRetry: new SaveRetry({ retryMs: saveRetryMs }),
 		logger
 	});
+	const tokenOf = (connection) => connection.context?.token;
 
 	const stateless = new StatelessRouter({
 		logger,
@@ -100,7 +104,16 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			'version.name': createNameVersionHandler({
 				versions: versionStore,
 				isLocked,
-				tokenOf: (connection) => connection.context?.token,
+				tokenOf,
+				logger
+			}),
+			restore: createRestoreHandler({
+				gaia,
+				versions: versionStore,
+				scheduler: versions,
+				isLocked,
+				docIdOf: (documentName) => store.versionTarget(documentName)?.docId,
+				tokenOf,
 				logger
 			})
 		}
@@ -208,8 +221,9 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			await saveMigration(documentName, connectionInstance.document, socketId, context);
 		},
 
-		async onChange({ documentName, document, socketId }) {
-			if (socketId) {
+		async onChange({ documentName, document, socketId, transactionOrigin }) {
+			// A restore is a change like a client's: Hocuspocus saves it, and it is rendered when the doc goes idle.
+			if (socketId || transactionOrigin === RESTORE_ORIGIN) {
 				renders.changed(documentName, document);
 				versions.changed(documentName, document);
 			}

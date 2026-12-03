@@ -293,10 +293,10 @@ are out of scope here.
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted for versions (auto, named, restore) and restore, as built in `collab/` (contract §3.1, §3.2); checkpoint versions still proposed |
 | Decision | The collab server saves versions of a doc as full snapshots to a new Gaia resource, `Docversion` (Gaia Docs D-006). It takes one when the doc goes idle, when the last client leaves, when a person names a version, and as a checkpoint before an agent starts work on the doc (D-027). A restore is applied by the server as a minimal diff from the live document to the chosen version, so it becomes one more change: connected clients keep their connection and their undo history, and see the restore like any other edit. |
 | Rationale | The server holds the live document, so only it can take a consistent snapshot and apply a restore without dropping the people editing. Replacing the document state instead would force every client to reload and lose unsaved edits. Checkpoints before agent work give a way back from any agent change. |
-| Implications | This replaces "version snapshots" in the out of scope of D-022 (collab server). Gaia owns `Docversion` (resource, access rules, retention); the collab server saves through it with the same tokens as `Doccontent`. When versions are taken and the restore message are proposed in `collab/docs/agent-intents-contract.md` (Part 3), which adds the `version.name` and `restore` messages and their replies (`version.named`, `restore.result`, `restored`), to be added to this Decision when the contract is agreed; the version list and the retention rules are Gaia's, agreed with Prometheus before the build. |
+| Implications | This replaces "version snapshots" in the out of scope of D-022 (collab server). Gaia owns `Docversion` (resource, access rules, retention); the collab server saves through it with the same tokens as `Doccontent`. When versions are taken and the `version.name` and `restore` messages with their replies (`version.named`, `restore.result`, `restored`) are set out in `collab/docs/agent-intents-contract.md` (Part 3) and built in `collab/`; checkpoint versions there are still proposed. The version list and the retention rules are Gaia's, agreed with Prometheus before the build. |
 
 ---
 

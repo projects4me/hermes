@@ -3,6 +3,7 @@
  * doc with the requester's token and tells the requester how it went.
  */
 const { versionNamedMessage, versionFailedMessage } = require('../client-messages');
+const { writeRefusal } = require('./write-refusal');
 
 const MAX_NAME_LENGTH = 200;
 
@@ -24,14 +25,9 @@ function createNameVersionHandler({ versions, isLocked, tokenOf, logger = consol
 			return reply(versionFailedMessage('invalid'));
 		}
 		const token = tokenOf(connection);
-		const locked = isLocked(documentName);
-		// A locked doc makes every connection read-only, so only a read-only connection of an unlocked doc, or
-		// one whose user lacks doc.update, is forbidden.
-		if (token === undefined || connection.context?.mayUpdate === false || (connection.readOnly && !locked)) {
-			return reply(versionFailedMessage('forbidden'));
-		}
-		if (locked) {
-			return reply(versionFailedMessage('doc_locked'));
+		const refusal = writeRefusal({ connection, token, locked: isLocked(documentName) });
+		if (refusal !== null) {
+			return reply(versionFailedMessage(refusal));
 		}
 		try {
 			const versionId = await versions.take(documentName, document, { kind: 'named', name, token });
