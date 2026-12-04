@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "sim:serve": "node scripts/sim-serve.js"
   },
   "dependencies": {
     "@hocuspocus/server": "2.15.3",

@@ -74,6 +74,7 @@ function handled() {
  * @param {Object} options
  * @param {String} options.gaiaUrl Gaia origin without a trailing slash
  * @param {Number} [options.port] Port to listen on
+ * @param {String} [options.address] Address to listen on (Hocuspocus' default: every interface)
  * @param {String} options.secret Shared secret of the internal routes (D-023)
  * @param {String[]} [options.allowedOrigins] Browser origins allowed to connect; empty allows all
  * @param {Object} [options.limits] `maxUpdateBytes`, `maxUpdatesPerSecond`
@@ -87,7 +88,7 @@ function handled() {
  * @returns {Hocuspocus}
  * @public
  */
-function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits = {}, timings = {}, agentLimits = {}, logger = console }) {
+function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [], limits = {}, timings = {}, agentLimits = {}, logger = console }) {
 	const {
 		debounceMs, maxDebounceMs, renderIdleMs, connectionTimeoutMs, finalSaveRetryMs, saveRetryMs, unsavedAfterMs,
 		versionIdleMs, helloTimeoutMs
@@ -353,6 +354,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 
 	server = new Hocuspocus({
 		port,
+		...(address ? { address } : {}),
 		quiet: true,
 		timeout: connectionTimeoutMs,
 		debounce: debounceMs,
