@@ -107,6 +107,28 @@ function snapshotFrame(seq, { blocks, suggestions, notes }) {
 }
 
 /**
+ * @method changesFrame
+ * @param {Number} seq
+ * @param {Array<String>} origin Who caused the changes: `person`, `self`, `agent`, `restore`
+ * @param {Object} diff `blocks`, `suggestions`, `notes` (view-diff)
+ * @returns {String} JSON
+ * @public
+ */
+function changesFrame(seq, origin, { blocks, suggestions, notes }) {
+	return JSON.stringify({ type: 'changes', seq, origin, blocks, suggestions, notes });
+}
+
+/**
+ * @method suggestionFrame
+ * @param {{id: String, state: String, by: String|null}} decision
+ * @returns {String} JSON
+ * @public
+ */
+function suggestionFrame({ id, state, by }) {
+	return JSON.stringify({ type: 'suggestion', id, state, by });
+}
+
+/**
  * @method stoppedFrame
  * @param {String} reason
  * @returns {String} JSON
@@ -169,6 +191,8 @@ module.exports = {
 	okFrame,
 	readyFrame,
 	snapshotFrame,
+	changesFrame,
+	suggestionFrame,
 	stoppedFrame,
 	parseHello,
 	checkVersions

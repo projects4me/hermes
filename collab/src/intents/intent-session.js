@@ -10,6 +10,9 @@ const {
 	HELLO_CLOSE_CODES, CLOSE_EVENTS, IntentError, errorFrame, okFrame, readyFrame, snapshotFrame, stoppedFrame, parseHello
 } = require('./intent-messages');
 
+const { ChangeFeed } = require('./change-feed');
+const { DecisionWatcher } = require('./decision-watcher');
+
 const MAX_REF_LENGTH = 100;
 const STATES = Object.freeze({ hello: 'hello', opening: 'opening', ready: 'ready', closed: 'closed' });
 
@@ -25,13 +28,14 @@ class IntentSession {
 	 * @param {Map<String, Function>} options.handlers Message type → handler({session, document, message, control}) → ok fields
 	 * @param {Function} options.view function(Y.Doc) → `{blocks, suggestions, notes}` (doc-view)
 	 * @param {Object} options.limits The `limits` of `ready`
+	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed Change feed timing and backpressure (§1.7)
 	 * @param {Number} options.maxFrameBytes Largest frame accepted
 	 * @param {Number} options.helloTimeoutMs Time allowed for `hello`
 	 * @param {Function} options.onEnd function(record, reason), once, when an opened session ends
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ socket, opener, handlers, view, limits, maxFrameBytes, helloTimeoutMs, onEnd, logger = console }) {
-		Object.assign(this, { socket, opener, handlers, view, limits, maxFrameBytes, helloTimeoutMs, onEnd, logger });
+	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, onEnd, logger = console }) {
+		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, onEnd, logger });
 		this.state = STATES.hello;
 		this.record = null;
 		this.document = null;
@@ -39,6 +43,7 @@ class IntentSession {
 		this.refs = new Set();
 		this.queue = Promise.resolve();
 		this.timer = null;
+		this.watchers = [];
 	}
 
 	/**
@@ -129,7 +134,8 @@ class IntentSession {
 			return;
 		}
 		// Built before ready is sent: a doc the view cannot read refuses the session (internal).
-		const snapshot = snapshotFrame(this.seq, this.view(this.document));
+		const view = this.view(this.document);
+		const snapshot = snapshotFrame(this.seq, view);
 		this.state = STATES.ready;
 		this.seq++;
 		this.send(readyFrame({
@@ -139,7 +145,35 @@ class IntentSession {
 			limits: this.limits
 		}));
 		this.send(snapshot);
+		this.startFeed(view);
 		this.logger.log(`collab: agent session ${this.record.id} on ${this.record.documentName} ready (request ${this.record.requestId})`);
+	}
+
+	/**
+	 * This function starts the change feed and the decision watcher of the session (§1.7).
+	 *
+	 * @method startFeed
+	 * @param {Object} view The view sent in the first `snapshot`
+	 * @private
+	 */
+	startFeed(view) {
+		const send = (frame) => this.send(frame);
+		this.watchers = [
+			new ChangeFeed({
+				document: this.document,
+				sessionId: this.record.id,
+				view: this.view,
+				send,
+				takeSeq: () => this.seq++,
+				bufferedBytes: () => this.socket.bufferedAmount ?? 0,
+				intervalMs: this.feed.intervalMs,
+				bufferBytes: this.feed.bufferBytes,
+				logger: this.logger
+			}),
+			new DecisionWatcher({ document: this.document, record: this.record, send, logger: this.logger })
+		];
+		this.watchers[0].start(view);
+		this.watchers[1].start();
 	}
 
 	/**
@@ -287,6 +321,8 @@ class IntentSession {
 			return;
 		}
 		const record = this.record;
+		this.watchers.forEach((watcher) => watcher.stop());
+		this.watchers = [];
 		this.record = null;
 		this.document = null;
 		this.logger.log(`collab: agent session ${record.id} on ${record.documentName} ended (${reason})`);

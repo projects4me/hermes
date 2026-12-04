@@ -15,7 +15,9 @@ const DEFAULT_AGENT_LIMITS = Object.freeze({
 	maxOpenSuggestions: 20,
 	maxOpenNotes: 100,
 	maxOpenStreams: 2,
-	maxLeases: 5
+	maxLeases: 5,
+	feedIntervalMs: 250,
+	feedBufferBytes: 1048576
 });
 
 /**
