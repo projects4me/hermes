@@ -10,6 +10,14 @@ const { IntentSession } = require('./intent-session');
 const INTENTS_PATH = '/intents';
 const { DEFAULT_HELLO_TIMEOUT_MS } = require('./agent-limits');
 
+/** The `stopped` reason of each refusal a re-check can end a session with (§1.2, §1.9). */
+const STOP_REASONS = Object.freeze({
+	unauthenticated: 'access_lost',
+	forbidden: 'access_lost',
+	doc_locked: 'locked',
+	request_mismatch: 'request_closed'
+});
+
 /**
  * This function tells whether an upgrade request is for `/intents`.
  *
@@ -40,12 +48,15 @@ class IntentEndpoint {
 	 * @param {Object} options.limits The `limits` of `ready`
 	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed COLLAB_FEED_INTERVAL_MS, COLLAB_FEED_BUFFER_BYTES
 	 * @param {Number} options.maxFrameBytes
+	 * @param {Number} options.messagesPerSecond
+	 * @param {Function} options.checkAccess async function({token, docId, requestId}), rejects with the IntentError of
+	 *   §1.2 steps 1 to 3 (createHelloCheck)
 	 * @param {Function} options.createWork function({record, document, send}) → a session's leases and streams
 	 * @param {Number} [options.helloTimeoutMs]
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, createWork, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
-		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, createWork, helloTimeoutMs, logger });
+	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
+		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, helloTimeoutMs, logger });
 		this.sessions = new Set();
 		this.webSocketServer = null;
 	}
@@ -86,6 +97,7 @@ class IntentEndpoint {
 			limits: this.limits,
 			feed: this.feed,
 			maxFrameBytes: this.maxFrameBytes,
+			messagesPerSecond: this.messagesPerSecond,
 			helloTimeoutMs: this.helloTimeoutMs,
 			createWork: this.createWork,
 			logger: this.logger,
@@ -94,6 +106,64 @@ class IntentEndpoint {
 		this.sessions.add(session);
 		ws.on('close', () => this.sessions.delete(session));
 		session.start();
+	}
+
+	/**
+	 * This function ends the agent sessions on a doc that lost their access.
+	 * Each is checked with its own token (§1.2 steps 1 to 3); a doc Gaia reports
+	 * deleted ends them without asking. A check that fails for another reason
+	 * (Gaia unreachable) ends the session only when the doc is locked or its
+	 * access changed.
+	 *
+	 * @method recheck
+	 * @param {String} documentName
+	 * @param {String} reason locked, unlocked, deleted or access
+	 * @returns {Promise<void>}
+	 * @public
+	 */
+	async recheck(documentName, reason) {
+		const open = [...this.sessions].filter((session) => session.isOpenOn(documentName));
+		await Promise.all(open.map(async (session) => {
+			const stop = await this.stopReason(session, reason);
+			if (stop !== null) {
+				session.stopAccess(stop);
+			}
+		}));
+	}
+
+	/**
+	 * @method stopReason
+	 * @param {IntentSession} session
+	 * @param {String} reason
+	 * @returns {Promise<String|null>} The `stopped` reason, null to keep the session
+	 * @private
+	 */
+	async stopReason(session, reason) {
+		if (reason === 'deleted') {
+			return 'deleted';
+		}
+		try {
+			await this.checkAccess(session.credentials);
+			return null;
+		} catch (error) {
+			if (Object.hasOwn(STOP_REASONS, error?.code)) {
+				return STOP_REASONS[error.code];
+			}
+			this.logger.error(`collab: agent session access not re-checked (${error?.name})`);
+			return { locked: 'locked', access: 'access_lost' }[reason] ?? null;
+		}
+	}
+
+	/**
+	 * This function ends the open streams of the sessions on a doc, after its
+	 * last person with write access left.
+	 *
+	 * @method pauseWrites
+	 * @param {String} documentName
+	 * @public
+	 */
+	pauseWrites(documentName) {
+		this.sessions.forEach((session) => session.isOpenOn(documentName) && session.pauseWrites());
 	}
 
 	/**

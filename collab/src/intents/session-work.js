@@ -123,6 +123,22 @@ class SessionWork {
 	}
 
 	/**
+	 * This function ends the session's open streams, each with `lease.ended`
+	 * (`no_writer`), when nobody could save what they write.
+	 *
+	 * @method endStreams
+	 * @public
+	 */
+	endStreams() {
+		if (this.ended) {
+			return;
+		}
+		for (const lease of this.leases.ofSession(this.record.id).filter((held) => held.streamId !== null)) {
+			this.safely(() => this.endLease(lease, LEASE_END_REASONS.noWriter));
+		}
+	}
+
+	/**
 	 * This function runs one step of the session's end, so a failed stream
 	 * removal does not stop the others.
 	 *

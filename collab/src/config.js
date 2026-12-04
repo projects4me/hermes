@@ -5,6 +5,7 @@ const { DEFAULT_AGENT_LIMITS } = require('./intents/agent-limits');
 const AGENT_LIMIT_VARIABLES = Object.freeze({
 	sessionsPerDoc: 'COLLAB_AGENT_SESSIONS_PER_DOC',
 	maxFrameBytes: 'COLLAB_AGENT_MAX_FRAME_BYTES',
+	messagesPerSecond: 'COLLAB_AGENT_MESSAGES_PER_SECOND',
 	maxChangesPerPropose: 'COLLAB_AGENT_MAX_CHANGES',
 	streamApplyMs: 'COLLAB_STREAM_APPLY_MS',
 	leaseEdits: 'COLLAB_LEASE_EDITS',

@@ -191,6 +191,9 @@ function createStubGaia() {
 		addUser(token, { id, permissions, docIds }) {
 			users.set(token, { id, permissions, docIds });
 		},
+		removeUser(token) {
+			users.delete(token);
+		},
 		addDoc(id, attributes) {
 			docs.set(id, { projectId: 'project-1', locked: false, ...attributes });
 		},

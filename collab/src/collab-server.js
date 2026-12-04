@@ -145,9 +145,12 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 	const hasConnectedWriter = (documentName) => store.hasConnectedWriter(documentName);
 	const leases = new LeaseBook();
 	const writes = { view: buildDocView, hasConnectedWriter, leases, limits: agent };
+	const checkHello = createHelloCheck({ gaia });
 	const intents = new IntentEndpoint({
+		checkAccess: checkHello,
+		messagesPerSecond: agent.messagesPerSecond,
 		opener: new SessionOpener({
-			checkHello: createHelloCheck({ gaia }),
+			checkHello,
 			registry: agentSessions,
 			findDocument,
 			hasConnectedWriter,
@@ -175,13 +178,26 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		logger
 	});
 
+	// Streams end, and the sessions stay read-only, while no person with write access is connected.
+	const pauseAgentWrites = (documentName) => {
+		if (!hasConnectedWriter(documentName)) {
+			intents.pauseWrites(documentName);
+		}
+	};
+
 	const routes = createRoutes({
 		secret,
 		onAccessChange: (docId, reason) => {
 			const documentName = documentNameOf(docId);
-			recheck.recheck(documentName, reason).catch((error) => {
-				logger.error(`collab: ${documentName} access not re-checked (${error.message})`);
-			});
+			recheck.recheck(documentName, reason)
+				.catch((error) => {
+					logger.error(`collab: ${documentName} access not re-checked (${error.message})`);
+				})
+				.then(() => intents.recheck(documentName, reason))
+				.catch((error) => {
+					logger.error(`collab: ${documentName} agent access not re-checked (${error.message})`);
+				})
+				.then(() => pauseAgentWrites(documentName));
 		}
 	});
 
@@ -300,6 +316,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 
 		async onDisconnect({ documentName, socketId, document }) {
 			store.leave(documentName, socketId);
+			pauseAgentWrites(documentName);
 			if (document && document.getConnectionsCount() === 0 && !schemas.isRefused(documentName)) {
 				// Not awaited, so the unload is not held up; the version before unload queues behind it.
 				versions.lastLeft(documentName, document).catch((error) => {
