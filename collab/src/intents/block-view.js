@@ -4,27 +4,11 @@
  * doc-view.js for which blocks are listed.
  */
 const crypto = require('crypto');
-const { getSchema } = require('@tiptap/core');
-const { editorExtensions } = require('deltos');
 const { canonicalJson } = require('./canonical-json');
 const { PROPOSED_BLOCK, acceptedNode, withoutBlockIds } = require('./accepted-view');
+const { editorSchema } = require('./editor-schema');
 
 const BLOCK_SEPARATOR = '\n';
-let schema = null;
-
-/**
- * This function returns the Deltos editor schema, built on first use.
- *
- * @method editorSchema
- * @returns {Object} ProseMirror schema
- * @private
- */
-function editorSchema() {
-	if (schema === null) {
-		schema = getSchema(editorExtensions());
-	}
-	return schema;
-}
 
 /**
  * This function returns the text of a leaf node in the plain text: a hard

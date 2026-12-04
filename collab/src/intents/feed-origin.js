@@ -8,6 +8,16 @@ const { RESTORE_ORIGIN } = require('../fragment-restore');
 const AGENT_ORIGIN_PREFIX = 'agent:';
 
 /**
+ * @method isAgentOrigin
+ * @param {*} origin The Yjs transaction origin
+ * @returns {Boolean} Whether an agent session's write caused the transaction
+ * @public
+ */
+function isAgentOrigin(origin) {
+	return typeof origin === 'string' && origin.startsWith(AGENT_ORIGIN_PREFIX);
+}
+
+/**
  * This function names the origin of a transaction.
  *
  * @method classifyOrigin
@@ -21,11 +31,11 @@ function classifyOrigin(origin, sessionId) {
 	if (origin === RESTORE_ORIGIN) {
 		return { kind: 'restore', userId: null };
 	}
-	if (typeof origin === 'string' && origin.startsWith(AGENT_ORIGIN_PREFIX)) {
+	if (isAgentOrigin(origin)) {
 		return { kind: origin === `${AGENT_ORIGIN_PREFIX}${sessionId}` ? 'self' : 'agent', userId: null };
 	}
 	const userId = origin?.context?.userId;
 	return { kind: 'person', userId: userId === undefined || userId === null ? null : String(userId) };
 }
 
-module.exports = { AGENT_ORIGIN_PREFIX, classifyOrigin };
+module.exports = { AGENT_ORIGIN_PREFIX, classifyOrigin, isAgentOrigin };

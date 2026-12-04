@@ -158,6 +158,9 @@ on, each with the hash it read.
 - A change may not touch a block inside another pending suggestion (a proposed block, or text already marked):
   `conflict`, `details.suggestionId`. An agent never changes accepted content directly (D-027).
 - `reason` (optional, ≤ 500 characters) is stored on every suggestion of the message.
+- `ok` carries `suggestionIds` (one per change, in order) and `blockIds`: the ids of the proposed blocks made, in
+  order (none for `replaceText`, two for `replaceBlocks`). A block may be the target of one change per message,
+  else `bad_message`. A code block takes no marks, so `replaceText` on one is `conflict`; use `replaceBlocks`.
 
 #### `stream` — a proposal written out as it is generated
 
@@ -194,6 +197,7 @@ on, each with the hash it read.
   `{id, blockId, text, quote, severity, state: "open", source: "agent", authorId, actedFor, requestId, createdAt}`.
 - `text` ≤ 2,000 characters; `quote` (optional) is a plain-text range of the block as in `replaceText`;
   `severity` is `info` (default) or `warning`.
+- The note id is `n_` + 12 characters `[0-9a-z]`; `ok` carries it as `noteId`.
 - A person resolves (`state: "resolved"`) or dismisses (`state: "dismissed"`) a note in the editor; the agent sees
   that in `changes`. A note whose block is deleted is kept with `state: "orphaned"` until a person clears it.
 
