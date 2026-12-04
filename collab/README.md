@@ -174,7 +174,8 @@ content saves. Versions of one doc are taken one after the other.
   before unloading is tried once.
 - **Named versions** are taken on request (`version.name`, see Client messages).
 - **Restore versions** are taken right after a restore (`restore`, see Client messages).
-- Checkpoint versions and thinning (Gaia's) are not built yet.
+- **Checkpoint versions** are taken when an agent session opens, before `ready` (see Agent sessions), unless the doc
+  is unchanged since the last version taken in this session, which is then reused. Thinning is Gaia's.
 
 ## Schema (Deltos)
 
@@ -206,6 +207,45 @@ version 0. Deltos' `SCHEMA_VERSION` (today 1) is the server's. When a doc with s
 The log line says the doc name and the versions only. A schema change that changes what is stored raises the
 version and ships its migration in Deltos; the collab server and Prometheus take the new tag together.
 
+## Agent sessions (ADR D-027)
+
+An agent (Clio in Ares) works on a doc through **intents**, never as a Yjs peer: a WebSocket on the same port at
+path **`/intents`**, one JSON text frame per message. The full contract is
+[`docs/agent-intents-contract.md`](docs/agent-intents-contract.md) Part 1; built so far: §1.1 to §1.3, `stop`
+(§1.5), the errors of §1.9, and the checkpoint version of §3.1.
+
+- **Connection.** A request carrying an `Origin` header is refused with 403, so a browser never opens an agent
+  session. Binary frames close the socket with `4400`; a frame over `COLLAB_AGENT_MAX_FRAME_BYTES` with `1009`.
+- **`hello`** must be the first frame, within 5 s (else `unauthenticated`, close `4401 hello timeout`):
+  `{"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "docId": "…", "requestId": "<Docassist id>", "token": "…"}`.
+  The token is the agent user's own Gaia token, in the frame and never in the URL; it is never logged.
+- **Checks, in order.** With the agent's token: `GET user/me?include=aclPermissions` (valid token, else
+  `unauthenticated`; `doc.get`, else `forbidden`), `GET doc/<docId>` (readable, else `forbidden`; not locked,
+  else `doc_locked`), `GET docassist/<requestId>` (same doc, `agentUserId` = this agent user, not `done`,
+  `failed` or `cancelled`, else `request_mismatch`). Then in the server: `protocolVersion` 1 and the Deltos
+  `schemaVersion` (`protocol_version` / `schema_version`), a person with write access connected to the doc
+  (`no_writer`), and fewer than `COLLAB_AGENT_SESSIONS_PER_DOC` sessions on the doc and none for the request
+  (`too_many_sessions`).
+- **Refusals** are an `error` frame without `ref`, then a close: `4400` bad message, `4401` authentication,
+  `4403` access, `request_mismatch`, `doc_locked` and `no_writer`, `4409` versions, `4429` session limits, `4503`
+  `checkpoint_failed`, `1011` Gaia unreachable (`internal`).
+- **Checkpoint.** Before `ready` the server takes a `checkpoint` version (with the request's id) using a
+  connected writer's token, or reuses the last version taken in this session if the doc has not changed since. A
+  checkpoint that cannot be saved refuses the session (`checkpoint_failed`).
+- **`ready`** `{sessionId, actedFor, checkpointVersionId, limits}`, where `actedFor` is the Docassist
+  `requestedBy`, then a **`snapshot`** (`seq` 0): the doc view of `src/intents/doc-view.js` (contract §1.4): the
+  accepted blocks in order, the pending `suggestions` and the `notes`.
+- **Requests.** Every later message carries a `ref` (unique in the session) and gets exactly one `ok` or `error`
+  with that `ref`. A frame without a valid `ref` gets an `error` without one. Message types are a handler table in
+  `src/collab-server.js` (`src/intents/handlers/`); today only `stop`.
+- **`stop`** `{"type": "stop", "ref": "…", "reason": "done|cancelled|failed"}`: `ok`, then
+  `{"type": "stopped", "reason": …}` and close `1000`. Closing the socket without `stop` ends the session as
+  `disconnected`. Either way the session's slot is freed.
+- **Logs** name session ids, request ids, doc names, message types and error codes only: never a token or a frame.
+
+Not built yet: the change feed, writes (`propose`, `stream`, `note`), leases and the access re-check of agent
+sessions.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -217,6 +257,9 @@ version and ships its migration in Deltos; the collab server and Prometheus take
 | `COLLAB_MAX_UPDATE_BYTES` | `524288` (512 KB) | Largest message a client may send |
 | `COLLAB_MAX_UPDATES_PER_SECOND` | `60` | Document and awareness updates per second per connection |
 | `COLLAB_VERSION_IDLE_MS` | `300000` (5 min) | Time without changes before an auto version is taken (see Versions) |
+| `COLLAB_AGENT_SESSIONS_PER_DOC` | `3` | Open agent sessions on one doc |
+| `COLLAB_AGENT_MAX_FRAME_BYTES` | `262144` (256 KB) | Largest frame from an agent |
+| `COLLAB_AGENT_MAX_CHANGES`, `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS`, `COLLAB_AGENT_MAX_OPEN_NOTES`, `COLLAB_AGENT_MAX_STREAMS`, `COLLAB_AGENT_MAX_LEASES`, `COLLAB_STREAM_APPLY_MS`, `COLLAB_LEASE_EDITS` | `50`, `20`, `100`, `2`, `5`, `100`, `5` | Agent limits of contract §1.10, sent in `ready.limits`; enforced when writes, streams and leases are built |
 
 ## Run
 
@@ -240,8 +283,9 @@ relay tests and then these.
 Per-doc sharing changes, comments and more than one instance.
 
 Proposed, not built yet, so no longer listed as out of scope but not in scope either: agents act on a doc through
-intents to this server, never as Yjs peers (ADR D-027); the server takes checkpoint versions
-(ADR D-028; auto, named and restore versions and restores are built, see Versions);
+intents to this server, never as Yjs peers (ADR D-027; the session, `hello`, `ready`, `snapshot` and `stop` are
+built, see Agent sessions); the server takes checkpoint versions (ADR D-028; auto, named, restore and checkpoint
+versions and restores are built, see Versions);
 the server and Prometheus share one editor schema (ADR D-029); and the server moves to its own repo once agent
 intents land (ADR D-030). The proposed contract for the first three (intent messages, read-set hash, leases,
 change feed, block ids, the proposed block, `schemaVersion`, versions and restore) is in

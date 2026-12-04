@@ -135,6 +135,18 @@ class ContentStore {
 	}
 
 	/**
+	 * This function tells whether a person with write access is connected to the doc.
+	 *
+	 * @method hasConnectedWriter
+	 * @param {String} documentName
+	 * @returns {Boolean}
+	 * @public
+	 */
+	hasConnectedWriter(documentName) {
+		return this.docs.get(documentName)?.writers.hasConnected() === true;
+	}
+
+	/**
 	 * This function drops the bookkeeping of an unloaded doc.
 	 *
 	 * @method forget

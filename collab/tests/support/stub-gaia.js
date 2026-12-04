@@ -17,6 +17,7 @@ function createStubGaia() {
 	const refusedReaders = new Map();
 	const versionStates = new Map();
 	const versions = new Map();
+	const assists = new Map();
 	let nextVersionStateId = 1;
 	let nextVersionId = 1;
 	let failCreates = 0;
@@ -42,7 +43,7 @@ function createStubGaia() {
 	function validVersion(attributes) {
 		const { kind, name, stateId, restoredFromId, docId } = attributes;
 		const state = versionStates.get(String(stateId));
-		if (!['auto', 'named', 'restore'].includes(kind) || !state || state.attributes.docId !== docId) {
+		if (!['auto', 'named', 'restore', 'checkpoint'].includes(kind) || !state || state.attributes.docId !== docId) {
 			return false;
 		}
 		if ([...versions.values()].some((row) => row.attributes.stateId === String(stateId))) {
@@ -97,6 +98,14 @@ function createStubGaia() {
 			const docId = /Doccontent\.docId : ([^)\s]+)/.exec(url.searchParams.get('query') || '')?.[1];
 			const rows = [...contents.values()].filter((row) => row.attributes.docId === docId);
 			return reply(200, { data: rows.map(contentResource) });
+		}
+		const assistMatch = /^\/api\/v1\/docassist\/([^/]+)$/.exec(url.pathname);
+		if (method === 'GET' && assistMatch) {
+			const row = assists.get(assistMatch[1]);
+			if (!row || (user.docIds && !user.docIds.includes(row.docId))) {
+				return reply(404, { errors: [{ status: '404' }] });
+			}
+			return reply(200, { data: { type: 'docassist', id: assistMatch[1], attributes: { ...row } } });
 		}
 		const versionMatch = /^\/api\/v1\/docversion\/([^/]+)$/.exec(url.pathname);
 		if (method === 'GET' && versionMatch) {
@@ -174,6 +183,11 @@ function createStubGaia() {
 		contents,
 		versionStates,
 		versions,
+		assists,
+		/** Adds a Docassist request (Gaia Docs D-008): `docId`, `agentUserId`, `requestedBy`, `status`. */
+		addAssist(id, attributes) {
+			assists.set(id, { status: 'running', dateFinished: null, ...attributes });
+		},
 		addUser(token, { id, permissions, docIds }) {
 			users.set(token, { id, permissions, docIds });
 		},

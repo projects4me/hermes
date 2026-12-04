@@ -1,0 +1,311 @@
+/**
+ * One agent connection on `/intents` (contract §1.1, §1.3, §1.5): waits for
+ * `hello`, opens the session, sends `ready` and the first `snapshot`, then
+ * answers each message by its `ref` with exactly one `ok` or `error`. The
+ * message types live in a handler table, so new types need no change here.
+ *
+ * Only types, codes and ids are logged: never a token or a frame.
+ */
+const {
+	HELLO_CLOSE_CODES, CLOSE_EVENTS, IntentError, errorFrame, okFrame, readyFrame, snapshotFrame, stoppedFrame, parseHello
+} = require('./intent-messages');
+
+const MAX_REF_LENGTH = 100;
+const STATES = Object.freeze({ hello: 'hello', opening: 'opening', ready: 'ready', closed: 'closed' });
+
+/**
+ * @class IntentSession
+ * @public
+ */
+class IntentSession {
+	/**
+	 * @param {Object} options
+	 * @param {WebSocket} options.socket The upgraded `ws` socket
+	 * @param {Object} options.opener SessionOpener
+	 * @param {Map<String, Function>} options.handlers Message type → handler({session, document, message, control}) → ok fields
+	 * @param {Function} options.view function(Y.Doc) → `{blocks, suggestions, notes}` (doc-view)
+	 * @param {Object} options.limits The `limits` of `ready`
+	 * @param {Number} options.maxFrameBytes Largest frame accepted
+	 * @param {Number} options.helloTimeoutMs Time allowed for `hello`
+	 * @param {Function} options.onEnd function(record, reason), once, when an opened session ends
+	 * @param {Object} [options.logger] console-like logger
+	 */
+	constructor({ socket, opener, handlers, view, limits, maxFrameBytes, helloTimeoutMs, onEnd, logger = console }) {
+		Object.assign(this, { socket, opener, handlers, view, limits, maxFrameBytes, helloTimeoutMs, onEnd, logger });
+		this.state = STATES.hello;
+		this.record = null;
+		this.document = null;
+		this.seq = 0;
+		this.refs = new Set();
+		this.queue = Promise.resolve();
+		this.timer = null;
+	}
+
+	/**
+	 * This function starts listening to the socket and the `hello` timer.
+	 *
+	 * @method start
+	 * @public
+	 */
+	start() {
+		this.timer = setTimeout(() => this.refuse(new IntentError('unauthenticated', 'No hello in time'), 'hello timeout'), this.helloTimeoutMs);
+		this.socket.on('message', (data, isBinary) => this.receive(data, isBinary));
+		this.socket.on('close', () => this.finish('disconnected'));
+		// A socket error is followed by close; without a listener ws would throw it.
+		this.socket.on('error', () => {});
+	}
+
+	/**
+	 * This function ends the session when the server stops.
+	 *
+	 * @method shutdown
+	 * @public
+	 */
+	shutdown() {
+		this.close(CLOSE_EVENTS.shutdown);
+		this.finish('disconnected');
+	}
+
+	/**
+	 * @method receive
+	 * @param {Buffer} data
+	 * @param {Boolean} isBinary
+	 * @private
+	 */
+	receive(data, isBinary) {
+		if (this.state === STATES.closed) {
+			return;
+		}
+		if (isBinary) {
+			this.fail(new IntentError('bad_message', 'Frames must be JSON text'), CLOSE_EVENTS.binaryFrame);
+			return;
+		}
+		if (data.length > this.maxFrameBytes) {
+			this.fail(new IntentError('too_large', 'Frame over maxFrameBytes'), CLOSE_EVENTS.frameTooLarge);
+			return;
+		}
+		const message = parseJson(data);
+		if (this.state === STATES.hello) {
+			this.hello(message).catch((error) => {
+				this.logger.error(`collab: agent session not opened (${error.name}: ${error.message})`);
+				this.refuse(new IntentError('internal', 'Unexpected server failure'));
+				this.release('failed');
+			});
+		} else if (this.state === STATES.opening) {
+			this.refuse(new IntentError('bad_message', 'Wait for ready before sending'));
+		} else {
+			this.queue = this.queue.then(() => this.dispatch(message)).catch((error) => {
+				this.logger.error(`collab: agent message not answered (${error.name})`);
+			});
+		}
+	}
+
+	/**
+	 * This function opens the session from its `hello`, or refuses it.
+	 *
+	 * @method hello
+	 * @param {*} message Parsed frame, undefined when not JSON
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async hello(message) {
+		clearTimeout(this.timer);
+		this.state = STATES.opening;
+		let opened;
+		try {
+			opened = await this.opener.open(parseHello(message));
+		} catch (error) {
+			if (!(error instanceof IntentError)) {
+				this.logger.error(`collab: agent session not opened (${error.name}: ${error.message})`);
+			}
+			this.refuse(error instanceof IntentError ? error : new IntentError('internal', 'Unexpected server failure'));
+			return;
+		}
+		this.record = opened.record;
+		this.document = opened.document;
+		if (this.state === STATES.closed) {
+			// The agent left while the session was being opened.
+			this.release('disconnected');
+			return;
+		}
+		// Built before ready is sent: a doc the view cannot read refuses the session (internal).
+		const snapshot = snapshotFrame(this.seq, this.view(this.document));
+		this.state = STATES.ready;
+		this.seq++;
+		this.send(readyFrame({
+			sessionId: this.record.id,
+			actedFor: this.record.actedFor,
+			checkpointVersionId: opened.checkpointVersionId,
+			limits: this.limits
+		}));
+		this.send(snapshot);
+		this.logger.log(`collab: agent session ${this.record.id} on ${this.record.documentName} ready (request ${this.record.requestId})`);
+	}
+
+	/**
+	 * This function answers one message of an open session.
+	 *
+	 * @method dispatch
+	 * @param {*} message Parsed frame, undefined when not JSON
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async dispatch(message) {
+		if (this.state !== STATES.ready) {
+			return;
+		}
+		const ref = typeof message?.ref === 'string' && message.ref !== '' && message.ref.length <= MAX_REF_LENGTH ? message.ref : null;
+		const handler = typeof message?.type === 'string' ? this.handlers.get(message.type) : undefined;
+		let problem = null;
+		if (message === null || typeof message !== 'object') {
+			problem = 'Frames must be JSON objects';
+		} else if (ref === null) {
+			problem = `ref must be a string of 1 to ${MAX_REF_LENGTH} characters`;
+		} else if (this.refs.has(ref)) {
+			problem = 'ref was used before in this session';
+		} else if (!handler) {
+			problem = 'Unknown message type';
+		}
+		// A ref is used once it was answered, whatever the answer.
+		if (ref !== null) {
+			this.refs.add(ref);
+		}
+		if (problem !== null) {
+			this.send(errorFrame(ref, new IntentError('bad_message', problem)));
+			return;
+		}
+		const session = this.record;
+		let endReason = null;
+		const control = { endAfterReply: (reason) => { endReason = reason; } };
+		try {
+			const fields = await handler({ session, document: this.document, message, control });
+			this.send(okFrame(ref, fields));
+		} catch (error) {
+			if (!(error instanceof IntentError)) {
+				this.logger.error(`collab: agent session ${session.id} ${message.type} failed (${error.message})`);
+			}
+			this.send(errorFrame(ref, error instanceof IntentError ? error : new IntentError('internal', 'Unexpected server failure')));
+			return;
+		}
+		if (endReason !== null && this.state === STATES.ready) {
+			this.end(endReason);
+		}
+	}
+
+	/**
+	 * This function ends an open session from the server side: `stopped`, then close 1000.
+	 *
+	 * @method end
+	 * @param {String} reason Reason of `stopped`
+	 * @private
+	 */
+	end(reason) {
+		this.send(stoppedFrame(reason));
+		this.close(CLOSE_EVENTS.stopped);
+		this.finish(reason);
+	}
+
+	/**
+	 * This function refuses the `hello` (or a frame before `ready`) with an
+	 * error and the close code of its code.
+	 *
+	 * @method refuse
+	 * @param {IntentError} error
+	 * @param {String} [closeReason]
+	 * @private
+	 */
+	refuse(error, closeReason = error.code) {
+		if (this.state === STATES.closed) {
+			return;
+		}
+		this.logger.log(`collab: agent hello refused (${error.code})`);
+		this.send(errorFrame(null, error));
+		this.close({ code: HELLO_CLOSE_CODES[error.code] ?? HELLO_CLOSE_CODES.internal, reason: closeReason });
+		this.finish('refused');
+	}
+
+	/**
+	 * This function ends the connection on a frame the protocol refuses at any time.
+	 *
+	 * @method fail
+	 * @param {IntentError} error
+	 * @param {{code: Number, reason: String}} closeEvent
+	 * @private
+	 */
+	fail(error, closeEvent) {
+		this.logger.log(`collab: agent connection closed (${error.code})`);
+		this.send(errorFrame(null, error));
+		this.close(closeEvent);
+		this.finish(error.code);
+	}
+
+	/**
+	 * @method send
+	 * @param {String} frame JSON
+	 * @private
+	 */
+	send(frame) {
+		if (this.socket.readyState === this.socket.OPEN) {
+			this.socket.send(frame);
+		}
+	}
+
+	/**
+	 * @method close
+	 * @param {{code: Number, reason: String}} closeEvent
+	 * @private
+	 */
+	close({ code, reason }) {
+		if (this.socket.readyState === this.socket.OPEN || this.socket.readyState === this.socket.CONNECTING) {
+			this.socket.close(code, reason);
+		}
+	}
+
+	/**
+	 * This function marks the connection closed and releases an open session once.
+	 *
+	 * @method finish
+	 * @param {String} reason
+	 * @private
+	 */
+	finish(reason) {
+		if (this.state === STATES.closed) {
+			return;
+		}
+		clearTimeout(this.timer);
+		this.state = STATES.closed;
+		this.release(reason);
+	}
+
+	/**
+	 * @method release
+	 * @param {String} reason
+	 * @private
+	 */
+	release(reason) {
+		if (this.record === null) {
+			return;
+		}
+		const record = this.record;
+		this.record = null;
+		this.document = null;
+		this.logger.log(`collab: agent session ${record.id} on ${record.documentName} ended (${reason})`);
+		this.onEnd(record, reason);
+	}
+}
+
+/**
+ * @method parseJson
+ * @param {Buffer} data
+ * @returns {*} The parsed frame, undefined when it is not JSON
+ * @private
+ */
+function parseJson(data) {
+	try {
+		return JSON.parse(data.toString('utf8'));
+	} catch {
+		return undefined;
+	}
+}
+
+module.exports = { IntentSession };

@@ -1,0 +1,175 @@
+/**
+ * The frames of the agent intent API (contract §1): the error codes with the
+ * close code each takes at `hello`, and the server's messages. This is the
+ * contract with the agents (Clio in Ares).
+ */
+const { SCHEMA_VERSION } = require('deltos');
+
+const PROTOCOL_VERSION = 1;
+
+/** Close code of a refused `hello`, by error code (§1.2, §1.9). */
+const HELLO_CLOSE_CODES = Object.freeze({
+	bad_message: 4400,
+	unauthenticated: 4401,
+	forbidden: 4403,
+	request_mismatch: 4403,
+	doc_locked: 4403,
+	// The contract names no close code for no_writer; it is a refusal of access to the doc for now.
+	no_writer: 4403,
+	protocol_version: 4409,
+	schema_version: 4409,
+	too_many_sessions: 4429,
+	checkpoint_failed: 4503,
+	internal: 1011
+});
+
+/** Close events the session ends with outside a `hello` refusal. */
+const CLOSE_EVENTS = Object.freeze({
+	stopped: Object.freeze({ code: 1000, reason: 'stopped' }),
+	binaryFrame: Object.freeze({ code: 4400, reason: 'binary frame' }),
+	frameTooLarge: Object.freeze({ code: 1009, reason: 'frame too large' }),
+	shutdown: Object.freeze({ code: 1001, reason: 'server shutting down' })
+});
+
+/** Reasons a `stop` message may give (§1.5). */
+const STOP_REASONS = Object.freeze(['done', 'cancelled', 'failed']);
+
+/**
+ * Error answered to an agent: one code of §1.9, a message without tokens or
+ * content, and optional details.
+ *
+ * @class IntentError
+ * @public
+ */
+class IntentError extends Error {
+	/**
+	 * @param {String} code Error code of §1.9
+	 * @param {String} message Human-readable reason
+	 * @param {Object} [details]
+	 */
+	constructor(code, message, details) {
+		super(message);
+		this.name = 'IntentError';
+		this.code = code;
+		this.details = details;
+	}
+}
+
+/**
+ * @method errorFrame
+ * @param {String|null} ref The ref of the message answered, null for none
+ * @param {IntentError} error
+ * @returns {String} JSON
+ * @public
+ */
+function errorFrame(ref, error) {
+	const frame = { type: 'error' };
+	if (ref !== null && ref !== undefined) {
+		frame.ref = ref;
+	}
+	Object.assign(frame, { code: error.code, message: error.message });
+	if (error.details !== undefined) {
+		frame.details = error.details;
+	}
+	return JSON.stringify(frame);
+}
+
+/**
+ * @method okFrame
+ * @param {String} ref
+ * @param {Object} [fields] Fields the handler answers with
+ * @returns {String} JSON
+ * @public
+ */
+function okFrame(ref, fields = {}) {
+	return JSON.stringify({ ...fields, type: 'ok', ref });
+}
+
+/**
+ * @method readyFrame
+ * @param {Object} ready `sessionId`, `actedFor`, `checkpointVersionId`, `limits`
+ * @returns {String} JSON
+ * @public
+ */
+function readyFrame({ sessionId, actedFor, checkpointVersionId, limits }) {
+	return JSON.stringify({ type: 'ready', sessionId, actedFor, checkpointVersionId, limits });
+}
+
+/**
+ * @method snapshotFrame
+ * @param {Number} seq
+ * @param {Object} view `blocks`, `suggestions`, `notes` (doc-view)
+ * @returns {String} JSON
+ * @public
+ */
+function snapshotFrame(seq, { blocks, suggestions, notes }) {
+	return JSON.stringify({ type: 'snapshot', seq, schemaVersion: SCHEMA_VERSION, blocks, suggestions, notes });
+}
+
+/**
+ * @method stoppedFrame
+ * @param {String} reason
+ * @returns {String} JSON
+ * @public
+ */
+function stoppedFrame(reason) {
+	return JSON.stringify({ type: 'stopped', reason });
+}
+
+/**
+ * This function checks the shape of a `hello` (§1.1) and returns its fields.
+ * The versions are checked later, after Gaia's checks (§1.2 order).
+ *
+ * @method parseHello
+ * @param {*} message Parsed frame
+ * @returns {{protocolVersion: *, schemaVersion: *, docId: String, requestId: String, token: String}}
+ * @throws {IntentError} `bad_message` for any other frame, `unauthenticated` for a missing token
+ * @public
+ */
+function parseHello(message) {
+	if (message === null || typeof message !== 'object' || message.type !== 'hello') {
+		throw new IntentError('bad_message', 'The first message must be hello');
+	}
+	for (const field of ['docId', 'requestId']) {
+		if (typeof message[field] !== 'string' || message[field] === '' || message[field].length > 64) {
+			throw new IntentError('bad_message', `hello.${field} must be a non-empty string`);
+		}
+	}
+	if (typeof message.token !== 'string' || message.token === '') {
+		throw new IntentError('unauthenticated', 'hello.token is missing');
+	}
+	const { protocolVersion, schemaVersion, docId, requestId, token } = message;
+	return { protocolVersion, schemaVersion, docId, requestId, token };
+}
+
+/**
+ * This function checks the versions a `hello` names against the server's (§1.2 step 4).
+ *
+ * @method checkVersions
+ * @param {{protocolVersion: *, schemaVersion: *}} hello
+ * @throws {IntentError} `protocol_version` or `schema_version`
+ * @public
+ */
+function checkVersions({ protocolVersion, schemaVersion }) {
+	if (protocolVersion !== PROTOCOL_VERSION) {
+		throw new IntentError('protocol_version', `This server speaks protocol version ${PROTOCOL_VERSION}`);
+	}
+	if (schemaVersion !== SCHEMA_VERSION) {
+		throw new IntentError('schema_version', `This server's schema version is ${SCHEMA_VERSION}`);
+	}
+}
+
+module.exports = {
+	PROTOCOL_VERSION,
+	HELLO_CLOSE_CODES,
+	CLOSE_EVENTS,
+	STOP_REASONS,
+	IntentError,
+	errorFrame,
+	okFrame,
+	readyFrame,
+	snapshotFrame,
+	stoppedFrame,
+	parseHello,
+	checkVersions
+};
