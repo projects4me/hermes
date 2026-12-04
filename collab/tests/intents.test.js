@@ -306,7 +306,7 @@ test('every message after ready is answered by exactly one ok or error with its 
 	await person(t, server, 'writer-a');
 	const session = await openSession(t, server);
 
-	session.send({ type: 'propose', ref: 'p1' });
+	session.send({ type: 'unknown.type', ref: 'p1' });
 	assert.deepEqual(await session.reply('p1'), { type: 'error', ref: 'p1', code: 'bad_message', message: 'Unknown message type' });
 	session.send({ type: 'stop', ref: 'p1', reason: 'done' });
 	await waitFor(() => session.frames.filter((frame) => frame.ref === 'p1').length === 2);
@@ -360,4 +360,37 @@ test('Gaia unreachable at hello refuses with internal and 1011', async (t) => {
 	const { error, closed } = await refusal(t, server, JSON.stringify(hello()));
 	assert.equal(error.code, 'internal');
 	assert.equal(closed.code, 1011);
+});
+
+test('propose and note write to the doc people edit, answered with their ids, and the feed says self', async (t) => {
+	const { server } = await setup(t);
+	const writer = await person(t, server, 'writer-a');
+	writeBlock(writer, 'Contacts are kept', 'block0000001');
+	await waitFor(() => server.documents.get('doc:doc-1')?.getXmlFragment('default').length === 1);
+	const session = await openSession(t, server);
+	const [block] = session.snapshot.blocks;
+	const readSet = [{ blockId: block.blockId, hash: block.hash }];
+
+	session.send({
+		type: 'propose', ref: 'p1', readSet, reason: 'Adds a line',
+		changes: [{ op: 'insertBlocks', after: block.blockId, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'New' }] }] }]
+	});
+	const ok = await session.reply('p1');
+	assert.equal(ok.type, 'ok', JSON.stringify(ok));
+	assert.match(ok.suggestionIds[0], /^s_[0-9a-z]{12}$/);
+	await waitFor(() => writer.document.getXmlFragment('default').length === 2);
+	const proposed = writer.document.getXmlFragment('default').get(1);
+	assert.equal(proposed.nodeName, 'proposedBlock');
+	assert.equal(proposed.getAttribute('id'), ok.suggestionIds[0]);
+	assert.equal(proposed.getAttribute('authorId'), 'agent-1');
+	assert.equal(proposed.getAttribute('actedFor'), 'user-a');
+
+	session.send({ type: 'note', ref: 'n1', readSet, blockId: block.blockId, text: 'Check this' });
+	const noted = await session.reply('n1');
+	assert.match(noted.noteId, /^n_[0-9a-z]{12}$/);
+	await waitFor(() => writer.document.getMap('notes').has(noted.noteId));
+	assert.equal(writer.document.getMap('notes').get(noted.noteId).get('state'), 'open');
+
+	const changes = await session.next((frame) => frame.type === 'changes' && frame.suggestions.length > 0);
+	assert.deepEqual(changes.origin, ['self']);
 });

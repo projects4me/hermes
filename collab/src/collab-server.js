@@ -30,6 +30,10 @@ const { SessionRegistry } = require('./intents/session-registry');
 const { SessionOpener } = require('./intents/session-opener');
 const { IntentEndpoint, isIntentsRequest } = require('./intents/intent-endpoint');
 const { createStopHandler } = require('./intents/handlers/stop');
+const { createProposeHandler } = require('./intents/handlers/propose');
+const { createNoteHandler } = require('./intents/handlers/note');
+const { watchNoteOrphans } = require('./intents/note-orphans');
+const { isAgentOrigin } = require('./intents/feed-origin');
 const { buildDocView } = require('./intents/doc-view');
 
 const DEFAULT_TIMINGS = {
@@ -132,18 +136,22 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 
 	// Agent sessions on /intents (contract §1): a per-type handler table, so later messages add a handler only.
 	const agentSessions = new SessionRegistry({ sessionsPerDoc: agent.sessionsPerDoc });
+	const hasConnectedWriter = (documentName) => store.hasConnectedWriter(documentName);
+	const writes = { view: buildDocView, hasConnectedWriter, limits: agent };
 	const intents = new IntentEndpoint({
 		opener: new SessionOpener({
 			checkHello: createHelloCheck({ gaia }),
 			registry: agentSessions,
 			findDocument,
-			hasConnectedWriter: (documentName) => store.hasConnectedWriter(documentName),
+			hasConnectedWriter,
 			versions: versionStore,
 			logger
 		}),
 		registry: agentSessions,
 		handlers: new Map(Object.entries({
-			stop: createStopHandler()
+			stop: createStopHandler(),
+			propose: createProposeHandler(writes),
+			note: createNoteHandler(writes)
 		})),
 		view: buildDocView,
 		limits: readyLimits(agent),
@@ -238,6 +246,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 				return;
 			}
 			versions.open(documentName, document);
+			watchNoteOrphans(document);
 			await saveMigration(documentName, document, socketId, context);
 		},
 
@@ -260,8 +269,9 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		},
 
 		async onChange({ documentName, document, socketId, transactionOrigin }) {
-			// A restore is a change like a client's: Hocuspocus saves it, and it is rendered when the doc goes idle.
-			if (socketId || transactionOrigin === RESTORE_ORIGIN) {
+			// A restore or an agent's write is a change like a client's: Hocuspocus saves it, and it is rendered
+			// when the doc goes idle.
+			if (socketId || transactionOrigin === RESTORE_ORIGIN || isAgentOrigin(transactionOrigin)) {
 				renders.changed(documentName, document);
 				versions.changed(documentName, document);
 			}

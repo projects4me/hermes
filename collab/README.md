@@ -211,8 +211,8 @@ version and ships its migration in Deltos; the collab server and Prometheus take
 
 An agent (Clio in Ares) works on a doc through **intents**, never as a Yjs peer: a WebSocket on the same port at
 path **`/intents`**, one JSON text frame per message. The full contract is
-[`docs/agent-intents-contract.md`](docs/agent-intents-contract.md) Part 1; built so far: §1.1 to §1.3, `stop`
-(§1.5), the errors of §1.9, and the checkpoint version of §3.1.
+[`docs/agent-intents-contract.md`](docs/agent-intents-contract.md) Part 1; built so far: §1.1 to §1.4, `propose`, `note` and `stop`
+(§1.5), the change feed (§1.7), attribution (§1.8), the errors of §1.9, and the checkpoint version of §3.1.
 
 - **Connection.** A request carrying an `Origin` header is refused with 403, so a browser never opens an agent
   session. Binary frames close the socket with `4400`; a frame over `COLLAB_AGENT_MAX_FRAME_BYTES` with `1009`.
@@ -237,13 +237,30 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   accepted blocks in order, the pending `suggestions` and the `notes`.
 - **Requests.** Every later message carries a `ref` (unique in the session) and gets exactly one `ok` or `error`
   with that `ref`. A frame without a valid `ref` gets an `error` without one. Message types are a handler table in
-  `src/collab-server.js` (`src/intents/handlers/`); today only `stop`.
+  `src/collab-server.js` (`src/intents/handlers/`): `stop`, `propose` and `note`.
+- **Writes** (`propose`, `note`, contract §1.4, §1.5, §1.8) are refused with `no_writer` while no person with
+  write access is connected, then checked in the contract's order, answering the first failure only: shape and
+  limits (`bad_message`, `too_large`), every target in the read set (`bad_message`), read-set hashes (`stale`,
+  `details.changed`), targets exist (`unknown_block`) and offsets or block ranges fit the doc (`bad_message`),
+  content valid in the Deltos schema without ids, suggestion marks or proposed blocks (`invalid_content`), no
+  target inside a pending suggestion (`conflict`, `details.suggestionId`), pending limits (`too_many_pending`). The
+  shared checks are `src/intents/write-checks.js`, for leases and streams to reuse.
+- **`propose`** applies all its changes in one Yjs transaction with origin `agent:<sessionId>`, or none:
+  `insertBlocks` and `deleteBlocks` as one proposed block, `replaceBlocks` as a delete and an insert proposed block
+  with one suggestion id, `replaceText` as `suggestionDelete` on the range and `suggestionInsert` after it (a
+  textblock that takes suggestion marks, so not a code block). Each change gets its own id (`s_` + 12 characters);
+  `ok` answers `suggestionIds` in change order and `blockIds`, the proposed blocks made. Every mark and proposed
+  block carries the §1.8 attribution (`authorId` the agent user, `actedFor`, `requestId`, `reason`, `createdAt`).
+  One block takes one change per message (`bad_message` otherwise).
+- **`note`** adds a Y.Map to the `notes` map, keyed by a new id (`n_` + 12 characters, answered as `ok.noteId`),
+  with the fields of §1.5. While a doc is loaded, an open note whose block leaves the doc becomes `orphaned`
+  (`src/intents/note-orphans.js`, transaction origin `notes`).
 - **`stop`** `{"type": "stop", "ref": "…", "reason": "done|cancelled|failed"}`: `ok`, then
   `{"type": "stopped", "reason": …}` and close `1000`. Closing the socket without `stop` ends the session as
   `disconnected`. Either way the session's slot is freed.
 - **Logs** name session ids, request ids, doc names, message types and error codes only: never a token or a frame.
 
-Not built yet: writes (`propose`, `stream`, `note`), leases and the access re-check of agent
+Not built yet: `stream`, leases, the message rate limit (`rate_limited`) and the access re-check of agent
 sessions.
 
 ## Configuration
