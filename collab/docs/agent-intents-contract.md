@@ -80,9 +80,11 @@ followed by a `snapshot` (§1.7). `checkpointVersionId` is the version the serve
 
 **While connected.** Agent sessions take part in the access re-check of ADR D-023: when Gaia calls
 `POST /internal/docs/<docId>/access`, each agent session is re-checked with its own token (steps 1 to 3). A refusal,
-a `locked` doc or a `deleted` doc ends the session (`stopped` with that reason, then close). When the last person
-with write access leaves, open streams end (`no_writer`) and the session stays open, read-only, until a writer
-returns; `propose`, `stream.start` and `note` are refused with `no_writer` meanwhile.
+a `locked` doc, a `deleted` doc or a closed request ends the session: `stopped` with `access_lost`, `locked`,
+`deleted` or `request_closed`, then close (`4403`, and `1000` for `deleted`). A re-check Gaia cannot answer ends the
+session only for the reasons `locked` and `access`. When the last person with write access leaves, open streams end
+(`lease.ended` with reason `no_writer`) and the session stays open, read-only, until a writer returns; `propose`,
+`stream.start` and `note` are refused with `no_writer` meanwhile.
 
 ### 1.3 Requests and replies
 
@@ -235,7 +237,7 @@ A lease reserves a **region** for one agent session: a list of block ids (and, f
   count.
 - **Ends** on `lease.release`, after the edit count, when every leased block is deleted, on `stop`, when the
   session closes, and when a restore (§3.2) removes a leased block. The server sends
-  `{"type": "lease.ended", "leaseId": "…", "reason": "released|edits|deleted|stopped|restored"}`; a stream holding
+  `{"type": "lease.ended", "leaseId": "…", "reason": "released|edits|deleted|stopped|restored|no_writer"}`; a stream holding
   the lease is removed (reason other than `released`).
 - At most 5 leases per session.
 
@@ -322,7 +324,7 @@ it is accepted. The long-term record is `Docassist`.
 | `forbidden` | No `doc.get`, doc not visible, or access lost on re-check | `4403` |
 | `request_mismatch` | `Docassist` missing, for another doc or agent, or closed | `4403` |
 | `doc_locked` | Doc locked (at `hello`, or on re-check) | `4403` |
-| `no_writer` | No person with write access connected | at `hello` only |
+| `no_writer` | No person with write access connected | at `hello`: `4403`; later: no |
 | `too_many_sessions` | Session limit per doc, or a session for this `requestId` exists | `4429` |
 | `stale` | Read-set mismatch; `details.changed` | no |
 | `unknown_block` | A target block id does not exist | no |
@@ -331,7 +333,7 @@ it is accepted. The long-term record is `Docassist`.
 | `invalid_content` | `content` not valid in the schema, or contains ids, marks or proposed blocks | no |
 | `too_large` | Frame over `maxFrameBytes`, or over `maxChangesPerPropose` changes | frame: `1009` |
 | `too_many_pending` | Open suggestions, streams, notes or leases over their limit | no |
-| `rate_limited` | Over the message rate; `details.retryAfterMs` | no; repeated for 10 s: `4429` |
+| `rate_limited` | Over the message rate; `details.retryAfterMs`; the `ref` stays unused | no; refused for 10 s in a row: `4429` |
 | `not_found` | Unknown `streamId` or `leaseId` (also after it was removed) | no |
 | `checkpoint_failed` | The checkpoint version (§3.1) could not be saved at `hello` | `4503` |
 | `internal` | Unexpected server failure; nothing was applied | no |

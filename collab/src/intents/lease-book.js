@@ -11,7 +11,8 @@ const LEASE_END_REASONS = Object.freeze({
 	edits: 'edits',
 	deleted: 'deleted',
 	stopped: 'stopped',
-	restored: 'restored'
+	restored: 'restored',
+	noWriter: 'no_writer'
 });
 
 /**

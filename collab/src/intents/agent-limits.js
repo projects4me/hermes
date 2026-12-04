@@ -9,6 +9,7 @@ const DEFAULT_HELLO_TIMEOUT_MS = 5000;
 const DEFAULT_AGENT_LIMITS = Object.freeze({
 	sessionsPerDoc: 3,
 	maxFrameBytes: 262144,
+	messagesPerSecond: 20,
 	maxChangesPerPropose: 50,
 	streamApplyMs: 100,
 	leaseEdits: 5,

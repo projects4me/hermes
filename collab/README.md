@@ -216,6 +216,11 @@ path **`/intents`**, one JSON text frame per message. The full contract is
 
 - **Connection.** A request carrying an `Origin` header is refused with 403, so a browser never opens an agent
   session. Binary frames close the socket with `4400`; a frame over `COLLAB_AGENT_MAX_FRAME_BYTES` with `1009`.
+- **While connected.** When Gaia calls `POST /internal/docs/<docId>/access`, each agent session on the doc is
+  re-checked with its own token (hello steps 1 to 3): a refusal, a locked or deleted doc or a closed request sends
+  `stopped` (`access_lost`, `locked`, `deleted`, `request_closed`) and closes (`4403`; `1000` for `deleted`). When the
+  last person with write access leaves, open streams end (`lease.ended`, reason `no_writer`) and the session stays
+  open, read-only: `propose`, `stream.start` and `note` answer `no_writer` until a writer returns.
 - **`hello`** must be the first frame, within 5 s (else `unauthenticated`, close `4401 hello timeout`):
   `{"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "docId": "…", "requestId": "<Docassist id>", "token": "…"}`.
   The token is the agent user's own Gaia token, in the frame and never in the URL; it is never logged.
@@ -300,6 +305,7 @@ read-only mode and the access re-check of agent sessions (ah-5323).
 | `COLLAB_VERSION_IDLE_MS` | `300000` (5 min) | Time without changes before an auto version is taken (see Versions) |
 | `COLLAB_AGENT_SESSIONS_PER_DOC` | `3` | Open agent sessions on one doc |
 | `COLLAB_AGENT_MAX_FRAME_BYTES` | `262144` (256 KB) | Largest frame from an agent |
+| `COLLAB_AGENT_MESSAGES_PER_SECOND` | `20` | Token bucket per agent session (burst of the same size); `stream.update` counts. Over it: `rate_limited` with `details.retryAfterMs`; refused for 10 s: close `4429` |
 | `COLLAB_FEED_INTERVAL_MS`, `COLLAB_FEED_BUFFER_BYTES` | `250`, `1048576` | Least time between two `changes` to one session; queued feed that triggers a resync `snapshot` (contract §1.7) |
 | `COLLAB_AGENT_MAX_CHANGES`, `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS`, `COLLAB_AGENT_MAX_OPEN_NOTES`, `COLLAB_AGENT_MAX_STREAMS`, `COLLAB_AGENT_MAX_LEASES`, `COLLAB_STREAM_APPLY_MS`, `COLLAB_LEASE_EDITS` | `50`, `20`, `100`, `2`, `5`, `100`, `5` | Agent limits of contract §1.10, sent in `ready.limits`; enforced by the writes, streams and leases |
 

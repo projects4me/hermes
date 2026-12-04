@@ -12,6 +12,7 @@ const {
 
 const { ChangeFeed } = require('./change-feed');
 const { DecisionWatcher } = require('./decision-watcher');
+const { MessageLimiter } = require('./message-limiter');
 
 const MAX_REF_LENGTH = 100;
 const STATES = Object.freeze({ hello: 'hello', opening: 'opening', ready: 'ready', closed: 'closed' });
@@ -31,14 +32,17 @@ class IntentSession {
 	 * @param {Object} options.limits The `limits` of `ready`
 	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed Change feed timing and backpressure (§1.7)
 	 * @param {Number} options.maxFrameBytes Largest frame accepted
+	 * @param {Number} options.messagesPerSecond Message rate of the session (message-limiter)
 	 * @param {Number} options.helloTimeoutMs Time allowed for `hello`
 	 * @param {Function} options.createWork function({record, document, send}) → the session's leases and streams
 	 *   (session-work)
 	 * @param {Function} options.onEnd function(record, reason), once, when an opened session ends
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, logger = console }) {
+	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, now = Date.now, logger = console }) {
 		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, logger });
+		this.limiter = new MessageLimiter({ perSecond: messagesPerSecond, now });
+		this.credentials = null;
 		this.state = STATES.hello;
 		this.record = null;
 		this.document = null;
@@ -102,11 +106,76 @@ class IntentSession {
 			});
 		} else if (this.state === STATES.opening) {
 			this.refuse(new IntentError('bad_message', 'Wait for ready before sending'));
-		} else {
+		} else if (this.admit(message)) {
 			this.queue = this.queue.then(() => this.dispatch(message)).catch((error) => {
 				this.logger.error(`collab: agent message not answered (${error.name})`);
 			});
 		}
+	}
+
+	/**
+	 * This function takes a token of the session's message rate for a frame.
+	 * A refused frame is answered `rate_limited` with `details.retryAfterMs`
+	 * (its ref stays unused, so the agent can send it again); refusals that go
+	 * on for 10 s close the session.
+	 *
+	 * @method admit
+	 * @param {*} message Parsed frame, undefined when not JSON
+	 * @returns {Boolean} Whether the frame is to be answered
+	 * @private
+	 */
+	admit(message) {
+		const { allowed, retryAfterMs, close } = this.limiter.take();
+		if (allowed) {
+			return true;
+		}
+		const ref = typeof message?.ref === 'string' && message.ref !== '' && message.ref.length <= MAX_REF_LENGTH ? message.ref : null;
+		this.send(errorFrame(ref, new IntentError('rate_limited', 'Over the message rate', { retryAfterMs })));
+		if (close) {
+			this.logger.log(`collab: agent session ${this.record?.id} closed (rate_limited)`);
+			this.work?.end();
+			this.close(CLOSE_EVENTS.rateLimited);
+			this.finish('rate_limited');
+		}
+		return false;
+	}
+
+	/**
+	 * This function ends the session because its access, its doc or its
+	 * request is gone (§1.2 "While connected"): `stopped`, then close.
+	 *
+	 * @method stopAccess
+	 * @param {String} reason `access_lost`, `locked`, `deleted` or `request_closed`
+	 * @public
+	 */
+	stopAccess(reason) {
+		if (this.state === STATES.ready) {
+			this.end(reason, reason === 'deleted' ? CLOSE_EVENTS.stopped : CLOSE_EVENTS.accessEnded);
+		}
+	}
+
+	/**
+	 * This function ends the session's open streams when the last person with
+	 * write access left (§1.2 "While connected"). The session stays open,
+	 * read-only: its write handlers refuse `no_writer` until a writer returns.
+	 *
+	 * @method pauseWrites
+	 * @public
+	 */
+	pauseWrites() {
+		if (this.state === STATES.ready) {
+			this.work?.endStreams();
+		}
+	}
+
+	/**
+	 * @method isOpenOn
+	 * @param {String} documentName
+	 * @returns {Boolean} Whether the session is open on the doc
+	 * @public
+	 */
+	isOpenOn(documentName) {
+		return this.state === STATES.ready && this.record?.documentName === documentName;
 	}
 
 	/**
@@ -122,7 +191,10 @@ class IntentSession {
 		this.state = STATES.opening;
 		let opened;
 		try {
-			opened = await this.opener.open(parseHello(message));
+			const hello = parseHello(message);
+			opened = await this.opener.open(hello);
+			// Kept for the access re-check (§1.2); never logged.
+			this.credentials = { token: hello.token, docId: hello.docId, requestId: hello.requestId };
 		} catch (error) {
 			if (!(error instanceof IntentError)) {
 				this.logger.error(`collab: agent session not opened (${error.name}: ${error.message})`);
@@ -270,12 +342,13 @@ class IntentSession {
 	 *
 	 * @method end
 	 * @param {String} reason Reason of `stopped`
+	 * @param {{code: Number, reason: String}} [closeEvent]
 	 * @private
 	 */
-	end(reason) {
+	end(reason, closeEvent = CLOSE_EVENTS.stopped) {
 		this.work?.end();
 		this.send(stoppedFrame(reason));
-		this.close(CLOSE_EVENTS.stopped);
+		this.close(closeEvent);
 		this.finish(reason);
 	}
 

@@ -42,7 +42,8 @@ test('COLLAB_VERSION_IDLE_MS is read from the environment and must be a positive
 });
 
 test('agent session limits are read from the environment and must be positive integers', () => {
-	const config = loadConfig({ GAIA_URL: 'http://gaia', COLLAB_AGENT_SESSIONS_PER_DOC: '1', COLLAB_AGENT_MAX_FRAME_BYTES: '4096' });
+	const config = loadConfig({ GAIA_URL: 'http://gaia', COLLAB_AGENT_SESSIONS_PER_DOC: '1', COLLAB_AGENT_MAX_FRAME_BYTES: '4096', COLLAB_AGENT_MESSAGES_PER_SECOND: '5' });
+	assert.equal(config.agentLimits.messagesPerSecond, 5);
 	assert.equal(config.agentLimits.sessionsPerDoc, 1);
 	assert.equal(config.agentLimits.maxFrameBytes, 4096);
 	assert.equal(config.agentLimits.maxLeases, DEFAULT_AGENT_LIMITS.maxLeases);

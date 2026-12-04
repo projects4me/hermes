@@ -423,3 +423,119 @@ test('a stream writes into the doc people edit, coalesces fast updates, and stop
 	assert.deepEqual(tail[1], { type: 'lease.ended', leaseId: started.leaseId, reason: 'stopped' });
 	await waitFor(() => writer.document.getXmlFragment('default').length === 1);
 });
+
+function notifyAccess(server, docId, reason) {
+	return fetch(`http://127.0.0.1:${server.address.port}/internal/docs/${docId}/access`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json', 'X-Collab-Secret': SECRET },
+		body: JSON.stringify({ reason })
+	});
+}
+
+/** Starts a stream after the first block of the snapshot; resolves with the reply of `stream.start`. */
+async function startStream(session, ref = 's1', streamId = 'w1') {
+	const [block] = session.snapshot.blocks;
+	session.send({ type: 'stream.start', ref, streamId, readSet: [{ blockId: block.blockId, hash: block.hash }], after: block.blockId });
+	return session.reply(ref);
+}
+
+async function withBlock(t, server) {
+	const writer = await person(t, server, 'writer-a');
+	writeBlock(writer, 'Contacts are kept', 'block0000001');
+	await waitFor(() => server.documents.get('doc:doc-1')?.getXmlFragment('default').length === 1);
+	return writer;
+}
+
+test('a session ends when Gaia refuses its token, the doc locks, it is deleted or its request closes', async (t) => {
+	const cases = [
+		{ stop: 'access_lost', code: 4403, reason: 'access', change: (gaia) => gaia.removeUser('agent-token') },
+		{ stop: 'locked', code: 4403, reason: 'locked', change: (gaia) => gaia.lockDoc('doc-1', true) },
+		{ stop: 'request_closed', code: 4403, reason: 'access', change: (gaia) => { gaia.assists.get('req-1').status = 'done'; } },
+		{ stop: 'deleted', code: 1000, reason: 'deleted', change: (gaia) => gaia.deleteDoc('doc-1') }
+	];
+	for (const { stop, code, reason, change } of cases) {
+		const { server, gaia } = await setup(t);
+		await person(t, server, 'writer-a');
+		const session = await openSession(t, server);
+		change(gaia);
+		assert.equal((await notifyAccess(server, 'doc-1', reason)).status, 202);
+		const closed = await session.closed;
+		assert.equal(closed.code, code, stop);
+		assert.deepEqual(session.frames.at(-1), { type: 'stopped', reason: stop });
+	}
+});
+
+test('a re-check that finds the access intact keeps the session', async (t) => {
+	const { server } = await setup(t);
+	await person(t, server, 'writer-a');
+	const session = await openSession(t, server);
+	await notifyAccess(server, 'doc-1', 'unlocked');
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	session.send({ type: 'lease.release', ref: 'r1', leaseId: 'unknown' });
+	assert.equal((await session.reply('r1')).code, 'not_found');
+});
+
+test('a re-check that cannot reach Gaia ends the session only for locked and access', async (t) => {
+	const { server, gaia } = await setup(t);
+	await person(t, server, 'writer-a');
+	const session = await openSession(t, server);
+	gaia.outage(503);
+	await notifyAccess(server, 'doc-1', 'unlocked');
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.equal(session.ws.readyState, WebSocket.OPEN);
+	await notifyAccess(server, 'doc-1', 'locked');
+	await session.closed;
+	assert.deepEqual(session.frames.at(-1), { type: 'stopped', reason: 'locked' });
+});
+
+test('when the last writer leaves, streams end with no_writer and the session is read-only until a writer returns', async (t) => {
+	const { server } = await setup(t);
+	const writer = await withBlock(t, server);
+	const session = await openSession(t, server);
+	const started = await startStream(session);
+	assert.equal(started.type, 'ok', JSON.stringify(started));
+	const [block] = session.snapshot.blocks;
+	const readSet = [{ blockId: block.blockId, hash: block.hash }];
+	const paragraph = { type: 'paragraph', content: [{ type: 'text', text: 'Hi' }] };
+
+	writer.leave();
+	const ended = await session.next((frame) => frame.type === 'lease.ended');
+	assert.deepEqual(ended, { type: 'lease.ended', leaseId: started.leaseId, reason: 'no_writer' });
+	assert.equal(session.ws.readyState, WebSocket.OPEN);
+
+	session.send({ type: 'propose', ref: 'p1', reason: 'x', readSet, changes: [{ op: 'insertBlocks', after: block.blockId, content: [paragraph] }] });
+	assert.equal((await session.reply('p1')).code, 'no_writer');
+	assert.equal((await startStream(session, 's2', 'w2')).code, 'no_writer');
+	session.send({ type: 'note', ref: 'n1', blockId: block.blockId, readSet, text: 'Check' });
+	assert.equal((await session.reply('n1')).code, 'no_writer');
+	session.send({ type: 'stream.update', ref: 'u1', streamId: 'w1', content: [paragraph] });
+	assert.equal((await session.reply('u1')).code, 'not_found');
+
+	await person(t, server, 'writer-a');
+	const after = await startStream(session, 's3', 'w3');
+	assert.notEqual(after.code, 'no_writer', 'a returning writer ends the read-only mode');
+});
+
+test('messages over the rate are answered rate_limited with retryAfterMs, and the ref stays usable', async (t) => {
+	const { server } = await setup(t, { agentLimits: { messagesPerSecond: 2 } });
+	await person(t, server, 'writer-a');
+	const session = await openSession(t, server);
+	for (const ref of ['a', 'b', 'c']) {
+		session.send({ type: 'lease.release', ref, leaseId: 'unknown' });
+	}
+	const limited = await session.reply('c');
+	assert.equal(limited.code, 'rate_limited');
+	assert.ok(limited.details.retryAfterMs >= 1 && limited.details.retryAfterMs <= 1000);
+	assert.equal((await session.reply('a')).code, 'not_found');
+	await new Promise((resolve) => setTimeout(resolve, limited.details.retryAfterMs + 50));
+	session.send({ type: 'lease.release', ref: 'c', leaseId: 'unknown' });
+	assert.equal((await session.next((frame) => frame.ref === 'c' && frame.code === 'not_found')).code, 'not_found');
+});
+
+test('a frame over maxFrameBytes closes the session with 1009', async (t) => {
+	const { server } = await setup(t, { agentLimits: { maxFrameBytes: 2048 } });
+	await person(t, server, 'writer-a');
+	const session = await openSession(t, server);
+	session.send({ type: 'lease.release', ref: 'big', leaseId: 'x'.repeat(3000) });
+	assert.equal((await session.closed).code, 1009);
+});

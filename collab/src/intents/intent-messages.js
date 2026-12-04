@@ -28,7 +28,9 @@ const CLOSE_EVENTS = Object.freeze({
 	stopped: Object.freeze({ code: 1000, reason: 'stopped' }),
 	binaryFrame: Object.freeze({ code: 4400, reason: 'binary frame' }),
 	frameTooLarge: Object.freeze({ code: 1009, reason: 'frame too large' }),
-	shutdown: Object.freeze({ code: 1001, reason: 'server shutting down' })
+	shutdown: Object.freeze({ code: 1001, reason: 'server shutting down' }),
+	rateLimited: Object.freeze({ code: 4429, reason: 'rate limited' }),
+	accessEnded: Object.freeze({ code: 4403, reason: 'access ended' })
 });
 
 /** Reasons a `stop` message may give (§1.5). */
