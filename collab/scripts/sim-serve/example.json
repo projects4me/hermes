@@ -1,0 +1,9 @@
+{
+  "endAtMs": 8000,
+  "people": [{"name": "ana"}],
+  "steps": [
+    {"at": 0, "person": "ana", "do": "connect"},
+    {"at": 300, "person": "ana", "do": "type", "text": "hello world"},
+    {"at": 6000, "person": "ana", "do": "accept", "suggestion": 0}
+  ]
+}

@@ -338,3 +338,7 @@ the server and Prometheus share one editor schema (ADR D-029); and the server mo
 intents land (ADR D-030). The proposed contract for the first three (intent messages, read-set hash, leases,
 change feed, block ids, the proposed block, `schemaVersion`, versions and restore) is in
 [`docs/agent-intents-contract.md`](docs/agent-intents-contract.md).
+
+## Simulation harness for other processes
+
+`npm run sim:serve -- --scenario <file>` serves the collab server and scripted people on a loopback port for an agent in another process: see `docs/sim-serve.md`.
