@@ -30,7 +30,7 @@ const { SessionRegistry } = require('./intents/session-registry');
 const { SessionOpener } = require('./intents/session-opener');
 const { IntentEndpoint, isIntentsRequest } = require('./intents/intent-endpoint');
 const { createStopHandler } = require('./intents/handlers/stop');
-const { docView } = require('./intents/doc-view');
+const { buildDocView } = require('./intents/doc-view');
 
 const DEFAULT_TIMINGS = {
 	debounceMs: 2000,
@@ -145,7 +145,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		handlers: new Map(Object.entries({
 			stop: createStopHandler()
 		})),
-		view: docView,
+		view: buildDocView,
 		limits: readyLimits(agent),
 		maxFrameBytes: agent.maxFrameBytes,
 		helloTimeoutMs,

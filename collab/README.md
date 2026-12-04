@@ -233,10 +233,8 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   connected writer's token, or reuses the last version taken in this session if the doc has not changed since. A
   checkpoint that cannot be saved refuses the session (`checkpoint_failed`).
 - **`ready`** `{sessionId, actedFor, checkpointVersionId, limits}`, where `actedFor` is the Docassist
-  `requestedBy`, then a **`snapshot`** (`seq` 0): the doc's blocks in order, each with its accepted view (`node`,
-  without block ids), plain `text`, the SHA-256 `hash` of that view's canonical JSON, and `parentId` for the
-  children of a proposed block; and the pending `suggestions` (marks and proposed blocks). `notes` is empty
-  until notes are built.
+  `requestedBy`, then a **`snapshot`** (`seq` 0): the doc view of `src/intents/doc-view.js` (contract §1.4): the
+  accepted blocks in order, the pending `suggestions` and the `notes`.
 - **Requests.** Every later message carries a `ref` (unique in the session) and gets exactly one `ok` or `error`
   with that `ref`. A frame without a valid `ref` gets an `error` without one. Message types are a handler table in
   `src/collab-server.js` (`src/intents/handlers/`); today only `stop`.

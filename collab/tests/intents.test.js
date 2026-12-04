@@ -252,7 +252,7 @@ test('a session opens with ready (checkpoint, actedFor, limits) and a snapshot o
 		['block0000002', 'Second', null]
 	]);
 	assert.match(snapshot.blocks[0].hash, /^[0-9a-f]{64}$/);
-	assert.deepEqual(snapshot.blocks[0].node, { type: 'paragraph', content: [{ type: 'text', text: 'Contacts are kept' }] });
+	assert.deepEqual(snapshot.blocks[0].node, { type: 'paragraph', attrs: { blockId: 'block0000001' }, content: [{ type: 'text', text: 'Contacts are kept' }] });
 	assert.deepEqual(snapshot.suggestions, []);
 	assert.deepEqual(snapshot.notes, []);
 	assert.ok(logger.logs.every((line) => !line.includes('agent-token')));
