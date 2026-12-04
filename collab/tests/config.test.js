@@ -1,13 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadConfig, DEV_SECRET } = require('../src/config');
+const { DEFAULT_AGENT_LIMITS } = require('../src/intents/agent-limits');
 
 const LIMITS = { maxUpdateBytes: 512 * 1024, maxUpdatesPerSecond: 60 };
 
 test('GAIA_URL is required and loses its trailing slash; the port defaults to 1234', () => {
 	assert.deepEqual(loadConfig({ GAIA_URL: 'http://gaia:8080/' }), {
 		gaiaUrl: 'http://gaia:8080', port: 1234, secret: DEV_SECRET, allowedOrigins: [], limits: LIMITS,
-		timings: { versionIdleMs: 300000 }
+		timings: { versionIdleMs: 300000 }, agentLimits: { ...DEFAULT_AGENT_LIMITS }
 	});
 	assert.equal(loadConfig({ GAIA_URL: 'https://gaia.test', COLLAB_PORT: '4321' }).port, 4321);
 	assert.throws(() => loadConfig({}), /GAIA_URL/);
@@ -38,4 +39,12 @@ test('COLLAB_VERSION_IDLE_MS is read from the environment and must be a positive
 	assert.equal(loadConfig({ GAIA_URL: 'http://gaia', COLLAB_VERSION_IDLE_MS: '60000' }).timings.versionIdleMs, 60000);
 	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_VERSION_IDLE_MS: '0' }), /COLLAB_VERSION_IDLE_MS/);
 	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_VERSION_IDLE_MS: 'soon' }), /COLLAB_VERSION_IDLE_MS/);
+});
+
+test('agent session limits are read from the environment and must be positive integers', () => {
+	const config = loadConfig({ GAIA_URL: 'http://gaia', COLLAB_AGENT_SESSIONS_PER_DOC: '1', COLLAB_AGENT_MAX_FRAME_BYTES: '4096' });
+	assert.equal(config.agentLimits.sessionsPerDoc, 1);
+	assert.equal(config.agentLimits.maxFrameBytes, 4096);
+	assert.equal(config.agentLimits.maxLeases, DEFAULT_AGENT_LIMITS.maxLeases);
+	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_AGENT_SESSIONS_PER_DOC: '0' }), /COLLAB_AGENT_SESSIONS_PER_DOC/);
 });

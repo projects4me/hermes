@@ -24,6 +24,13 @@ const { CLOSE_EVENTS, schemaMessage } = require('./client-messages');
 const { createRoutes } = require('./http/routes');
 const { isOriginAllowed, refuseUpgrade } = require('./origin-policy');
 const { documentNameOf } = require('./access');
+const { DEFAULT_AGENT_LIMITS, DEFAULT_HELLO_TIMEOUT_MS, readyLimits } = require('./intents/agent-limits');
+const { createHelloCheck } = require('./intents/hello-check');
+const { SessionRegistry } = require('./intents/session-registry');
+const { SessionOpener } = require('./intents/session-opener');
+const { IntentEndpoint, isIntentsRequest } = require('./intents/intent-endpoint');
+const { createStopHandler } = require('./intents/handlers/stop');
+const { docView } = require('./intents/doc-view');
 
 const DEFAULT_TIMINGS = {
 	debounceMs: 2000,
@@ -33,7 +40,8 @@ const DEFAULT_TIMINGS = {
 	finalSaveRetryMs: [1000, 5000],
 	saveRetryMs: [1000, 2000, 5000, 10000, 30000],
 	unsavedAfterMs: 120000,
-	versionIdleMs: 300000
+	versionIdleMs: 300000,
+	helloTimeoutMs: DEFAULT_HELLO_TIMEOUT_MS
 };
 
 /**
@@ -62,16 +70,19 @@ function handled() {
  * @param {Object} [options.timings] `debounceMs`, `maxDebounceMs`, `renderIdleMs`, `connectionTimeoutMs`,
  *   `finalSaveRetryMs` (waits before each retry of the save made before a doc is unloaded),
  *   `saveRetryMs` (back-off of a failed save and of a failed auto version), `unsavedAfterMs` (failing time
- *   before clients are told), `versionIdleMs` (quiet time before an auto version)
+ *   before clients are told), `versionIdleMs` (quiet time before an auto version), `helloTimeoutMs` (time an
+ *   agent has to send `hello` on `/intents`)
+ * @param {Object} [options.agentLimits] Agent session limits (contract §1.10), as DEFAULT_AGENT_LIMITS
  * @param {Object} [options.logger] console-like logger
  * @returns {Hocuspocus}
  * @public
  */
-function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits = {}, timings = {}, logger = console }) {
+function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits = {}, timings = {}, agentLimits = {}, logger = console }) {
 	const {
 		debounceMs, maxDebounceMs, renderIdleMs, connectionTimeoutMs, finalSaveRetryMs, saveRetryMs, unsavedAfterMs,
-		versionIdleMs
+		versionIdleMs, helloTimeoutMs
 	} = { ...DEFAULT_TIMINGS, ...timings };
+	const agent = { ...DEFAULT_AGENT_LIMITS, ...agentLimits };
 	const gaia = createGaiaClient({ gaiaUrl });
 	const authenticate = createAuthenticator({ gaia });
 	const store = new ContentStore({ gaia, logger });
@@ -119,6 +130,28 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		}
 	});
 
+	// Agent sessions on /intents (contract §1): a per-type handler table, so later messages add a handler only.
+	const agentSessions = new SessionRegistry({ sessionsPerDoc: agent.sessionsPerDoc });
+	const intents = new IntentEndpoint({
+		opener: new SessionOpener({
+			checkHello: createHelloCheck({ gaia }),
+			registry: agentSessions,
+			findDocument,
+			hasConnectedWriter: (documentName) => store.hasConnectedWriter(documentName),
+			versions: versionStore,
+			logger
+		}),
+		registry: agentSessions,
+		handlers: new Map(Object.entries({
+			stop: createStopHandler()
+		})),
+		view: docView,
+		limits: readyLimits(agent),
+		maxFrameBytes: agent.maxFrameBytes,
+		helloTimeoutMs,
+		logger
+	});
+
 	const routes = createRoutes({
 		secret,
 		onAccessChange: (docId, reason) => {
@@ -154,7 +187,11 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			}
 		},
 
-		async onUpgrade({ request, socket }) {
+		async onUpgrade({ request, socket, head, instance }) {
+			if (isIntentsRequest(request)) {
+				intents.upgrade(request, socket, head, instance.server.webSocketServer);
+				return handled();
+			}
 			if (!isOriginAllowed(allowedOrigins, request.headers.origin)) {
 				refuseUpgrade(socket);
 				return handled();
@@ -254,6 +291,10 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 			renders.cancel(documentName);
 			await saves.saveBeforeUnload(documentName, document);
 			await versions.beforeUnload(documentName, document);
+		},
+
+		async onDestroy() {
+			intents.closeAll();
 		},
 
 		async afterUnloadDocument({ instance, documentName }) {

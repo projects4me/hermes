@@ -59,6 +59,17 @@ class WriterTokens {
 	}
 
 	/**
+	 * This function tells whether a person with write access is connected now.
+	 *
+	 * @method hasConnected
+	 * @returns {Boolean}
+	 * @public
+	 */
+	hasConnected() {
+		return this.connected.size > 0;
+	}
+
+	/**
 	 * @method ordered
 	 * @returns {Array<String>} Distinct tokens, in the order to try them
 	 * @public

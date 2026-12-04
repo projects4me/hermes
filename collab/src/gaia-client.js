@@ -31,7 +31,7 @@ class GaiaError extends Error {
  * @param {Object} options
  * @param {String} options.gaiaUrl Gaia origin without a trailing slash
  * @param {Number} [options.timeoutMs] Request timeout
- * @returns {Object} `{getMe, getDoc, findContent, createContent, updateContent, createVersionState, createVersion, getVersion}`
+ * @returns {Object} `{getMe, getDoc, findContent, createContent, updateContent, createVersionState, createVersion, getAssist, getVersion}`
  * @public
  */
 function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
@@ -201,11 +201,12 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 		 *
 		 * @method createVersion
 		 * @param {String} token
-		 * @param {Object} attributes `docId`, `projectId`, `stateId`, `kind`, `schemaVersion`, optional `name`, `restoredFromId`
+		 * @param {Object} attributes `docId`, `projectId`, `stateId`, `kind`, `schemaVersion`, optional `name`,
+		 *   `restoredFromId`, `requestId` (checkpoint versions: the Docassist id)
 		 * @returns {Promise<String>} Id of the new row
 		 * @public
 		 */
-		async createVersion(token, { docId, projectId, stateId, kind, name, schemaVersion, restoredFromId }) {
+		async createVersion(token, { docId, projectId, stateId, kind, name, schemaVersion, restoredFromId, requestId }) {
 			const attributes = { docId, projectId, stateId, kind, schemaVersion };
 			if (name !== undefined) {
 				attributes.name = name;
@@ -213,10 +214,50 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 			if (restoredFromId !== undefined) {
 				attributes.restoredFromId = restoredFromId;
 			}
+			if (requestId !== undefined) {
+				attributes.requestId = requestId;
+			}
 			const body = await send('docversion create', token, 'POST', '/api/v1/docversion', {
 				data: { type: 'docversion', attributes }
 			});
 			return requireId(body, 'docversion create');
+		},
+
+		/**
+		 * This function reads one Docassist request (Gaia Docs D-008): the AI request an agent session works for.
+		 *
+		 * @method getAssist
+		 * @param {String} token
+		 * @param {String} requestId
+		 * @returns {Promise<{id: String, docId: String|null, agentUserId: String|null, requestedBy: String|null,
+		 *   status: String|null, finished: Boolean}|null>} The request, or null on 403 or 404
+		 * @throws {GaiaError} On any other failure, or an answer without data
+		 * @public
+		 */
+		async getAssist(token, requestId) {
+			let body;
+			try {
+				body = await send('docassist get', token, 'GET', `/api/v1/docassist/${encodeURIComponent(requestId)}`);
+			} catch (error) {
+				if (error instanceof GaiaError && (error.status === 403 || error.status === 404)) {
+					return null;
+				}
+				throw error;
+			}
+			const data = body?.data;
+			if (!data || data.id === undefined || data.id === null) {
+				throw new GaiaError('gaia docassist get answered without data');
+			}
+			const attributes = data.attributes ?? {};
+			const text = (value) => (value === undefined || value === null || value === '' ? null : String(value));
+			return {
+				id: String(data.id),
+				docId: text(attributes.docId),
+				agentUserId: text(attributes.agentUserId),
+				requestedBy: text(attributes.requestedBy),
+				status: text(attributes.status),
+				finished: text(attributes.dateFinished) !== null
+			};
 		},
 
 		/**

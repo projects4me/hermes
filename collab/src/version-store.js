@@ -36,7 +36,7 @@ class VersionStore {
 	 * @public
 	 */
 	open(documentName, ydoc) {
-		this.docs.set(documentName, { ydoc, lastState: encode(ydoc), pending: null, queue: Promise.resolve() });
+		this.docs.set(documentName, { ydoc, lastState: encode(ydoc), lastVersionId: null, pending: null, queue: Promise.resolve() });
 	}
 
 	/**
@@ -107,6 +107,34 @@ class VersionStore {
 	}
 
 	/**
+	 * This function returns the checkpoint an agent session opens on (contract §3.1): the last version taken
+	 * in this session when the doc has not changed since, else a new `checkpoint` version for the request.
+	 * A doc with no version taken since it was loaded gets a new one, since agent work must have a way back.
+	 *
+	 * @method checkpoint
+	 * @param {String} documentName
+	 * @param {Y.Doc} ydoc
+	 * @param {String} requestId The Docassist id the session works for
+	 * @returns {Promise<String|null>} The Docversion id; null when this doc is not open
+	 * @throws {Error} When Gaia fails or accepts no writer token
+	 * @public
+	 */
+	checkpoint(documentName, ydoc, requestId) {
+		const entry = this.docs.get(documentName);
+		if (!entry || entry.ydoc !== ydoc) {
+			return Promise.resolve(null);
+		}
+		const run = entry.queue.then(() => {
+			if (entry.lastVersionId !== null && encode(ydoc) === entry.lastState) {
+				return entry.lastVersionId;
+			}
+			return this.write(documentName, entry, ydoc, { kind: 'checkpoint', requestId });
+		});
+		entry.queue = run.catch(() => null);
+		return run;
+	}
+
+	/**
 	 * @method write
 	 * @param {String} documentName
 	 * @param {Object} entry
@@ -115,7 +143,7 @@ class VersionStore {
 	 * @returns {Promise<String|null>}
 	 * @private
 	 */
-	async write(documentName, entry, ydoc, { kind, name, restoredFromId, token, ifChanged = false }) {
+	async write(documentName, entry, ydoc, { kind, name, restoredFromId, requestId, token, ifChanged = false }) {
 		const target = this.targets.versionTarget(documentName);
 		const state = encode(ydoc);
 		if (!target || this.docs.get(documentName) !== entry || (ifChanged && state === entry.lastState)) {
@@ -131,7 +159,7 @@ class VersionStore {
 				entry.pending = { state, stateId };
 			}
 			return this.gaia.createVersion(writeToken, {
-				docId, projectId, stateId, kind, name, restoredFromId, schemaVersion: SCHEMA_VERSION
+				docId, projectId, stateId, kind, name, restoredFromId, requestId, schemaVersion: SCHEMA_VERSION
 			});
 		};
 		let versionId;
@@ -145,6 +173,7 @@ class VersionStore {
 			versionId = value;
 		}
 		entry.lastState = state;
+		entry.lastVersionId = versionId;
 		entry.pending = null;
 		return versionId;
 	}

@@ -1,4 +1,18 @@
 const { DEFAULT_MAX_UPDATE_BYTES, DEFAULT_MAX_UPDATES_PER_SECOND } = require('./update-limits');
+const { DEFAULT_AGENT_LIMITS } = require('./intents/agent-limits');
+
+/** Environment variable of each agent session limit (contract §1.10). */
+const AGENT_LIMIT_VARIABLES = Object.freeze({
+	sessionsPerDoc: 'COLLAB_AGENT_SESSIONS_PER_DOC',
+	maxFrameBytes: 'COLLAB_AGENT_MAX_FRAME_BYTES',
+	maxChangesPerPropose: 'COLLAB_AGENT_MAX_CHANGES',
+	streamApplyMs: 'COLLAB_STREAM_APPLY_MS',
+	leaseEdits: 'COLLAB_LEASE_EDITS',
+	maxOpenSuggestions: 'COLLAB_AGENT_MAX_OPEN_SUGGESTIONS',
+	maxOpenNotes: 'COLLAB_AGENT_MAX_OPEN_NOTES',
+	maxOpenStreams: 'COLLAB_AGENT_MAX_STREAMS',
+	maxLeases: 'COLLAB_AGENT_MAX_LEASES'
+});
 
 const DEFAULT_PORT = 1234;
 const DEFAULT_VERSION_IDLE_MS = 300000;
@@ -55,12 +69,13 @@ function readSecret(env) {
  * environment: `GAIA_URL` (required), `COLLAB_PORT` (1234 by default),
  * `COLLAB_SECRET`, `COLLAB_ALLOWED_ORIGINS` (comma-separated, empty allows
  * every origin), `COLLAB_MAX_UPDATE_BYTES`, `COLLAB_MAX_UPDATES_PER_SECOND` and
- * `COLLAB_VERSION_IDLE_MS` (quiet time before an auto version, 5 minutes by default).
+ * `COLLAB_VERSION_IDLE_MS` (quiet time before an auto version, 5 minutes by default), and the agent session
+ * limits of AGENT_LIMIT_VARIABLES (contract §1.10).
  *
  * @method loadConfig
  * @param {Object} [env] Environment variables
  * @returns {{gaiaUrl: String, port: Number, secret: String, allowedOrigins: String[],
- *   limits: {maxUpdateBytes: Number, maxUpdatesPerSecond: Number}, timings: {versionIdleMs: Number}}}
+ *   limits: {maxUpdateBytes: Number, maxUpdatesPerSecond: Number}, timings: {versionIdleMs: Number}, agentLimits: Object}}
  * @throws {Error} When a variable is missing or invalid
  * @public
  */
@@ -84,7 +99,9 @@ function loadConfig(env = process.env) {
 		},
 		timings: {
 			versionIdleMs: positiveInteger(env, 'COLLAB_VERSION_IDLE_MS', DEFAULT_VERSION_IDLE_MS)
-		}
+		},
+		agentLimits: Object.fromEntries(Object.entries(AGENT_LIMIT_VARIABLES)
+			.map(([key, name]) => [key, positiveInteger(env, name, DEFAULT_AGENT_LIMITS[key])]))
 	};
 }
 
