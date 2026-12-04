@@ -147,6 +147,7 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		})),
 		view: buildDocView,
 		limits: readyLimits(agent),
+		feed: { intervalMs: agent.feedIntervalMs, bufferBytes: agent.feedBufferBytes },
 		maxFrameBytes: agent.maxFrameBytes,
 		helloTimeoutMs,
 		logger

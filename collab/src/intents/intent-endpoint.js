@@ -38,12 +38,13 @@ class IntentEndpoint {
 	 * @param {Map<String, Function>} options.handlers Message type → handler
 	 * @param {Function} options.view function(Y.Doc) → the doc view of a `snapshot`
 	 * @param {Object} options.limits The `limits` of `ready`
+	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed COLLAB_FEED_INTERVAL_MS, COLLAB_FEED_BUFFER_BYTES
 	 * @param {Number} options.maxFrameBytes
 	 * @param {Number} [options.helloTimeoutMs]
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ opener, registry, handlers, view, limits, maxFrameBytes, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
-		Object.assign(this, { opener, registry, handlers, view, limits, maxFrameBytes, helloTimeoutMs, logger });
+	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
+		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, logger });
 		this.sessions = new Set();
 		this.webSocketServer = null;
 	}
@@ -82,6 +83,7 @@ class IntentEndpoint {
 			handlers: this.handlers,
 			view: this.view,
 			limits: this.limits,
+			feed: this.feed,
 			maxFrameBytes: this.maxFrameBytes,
 			helloTimeoutMs: this.helloTimeoutMs,
 			logger: this.logger,

@@ -243,7 +243,7 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   `disconnected`. Either way the session's slot is freed.
 - **Logs** name session ids, request ids, doc names, message types and error codes only: never a token or a frame.
 
-Not built yet: the change feed, writes (`propose`, `stream`, `note`), leases and the access re-check of agent
+Not built yet: writes (`propose`, `stream`, `note`), leases and the access re-check of agent
 sessions.
 
 ## Configuration
@@ -259,6 +259,7 @@ sessions.
 | `COLLAB_VERSION_IDLE_MS` | `300000` (5 min) | Time without changes before an auto version is taken (see Versions) |
 | `COLLAB_AGENT_SESSIONS_PER_DOC` | `3` | Open agent sessions on one doc |
 | `COLLAB_AGENT_MAX_FRAME_BYTES` | `262144` (256 KB) | Largest frame from an agent |
+| `COLLAB_FEED_INTERVAL_MS`, `COLLAB_FEED_BUFFER_BYTES` | `250`, `1048576` | Least time between two `changes` to one session; queued feed that triggers a resync `snapshot` (contract §1.7) |
 | `COLLAB_AGENT_MAX_CHANGES`, `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS`, `COLLAB_AGENT_MAX_OPEN_NOTES`, `COLLAB_AGENT_MAX_STREAMS`, `COLLAB_AGENT_MAX_LEASES`, `COLLAB_STREAM_APPLY_MS`, `COLLAB_LEASE_EDITS` | `50`, `20`, `100`, `2`, `5`, `100`, `5` | Agent limits of contract §1.10, sent in `ready.limits`; enforced when writes, streams and leases are built |
 
 ## Run
