@@ -32,6 +32,12 @@ const { IntentEndpoint, isIntentsRequest } = require('./intents/intent-endpoint'
 const { createStopHandler } = require('./intents/handlers/stop');
 const { createProposeHandler } = require('./intents/handlers/propose');
 const { createNoteHandler } = require('./intents/handlers/note');
+const { createLeaseHandler, createLeaseReleaseHandler } = require('./intents/handlers/lease');
+const {
+	createStreamStartHandler, createStreamUpdateHandler, createStreamEndHandler, createStreamCancelHandler
+} = require('./intents/handlers/stream');
+const { LeaseBook } = require('./intents/lease-book');
+const { SessionWork } = require('./intents/session-work');
 const { watchNoteOrphans } = require('./intents/note-orphans');
 const { isAgentOrigin } = require('./intents/feed-origin');
 const { buildDocView } = require('./intents/doc-view');
@@ -137,7 +143,8 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 	// Agent sessions on /intents (contract §1): a per-type handler table, so later messages add a handler only.
 	const agentSessions = new SessionRegistry({ sessionsPerDoc: agent.sessionsPerDoc });
 	const hasConnectedWriter = (documentName) => store.hasConnectedWriter(documentName);
-	const writes = { view: buildDocView, hasConnectedWriter, limits: agent };
+	const leases = new LeaseBook();
+	const writes = { view: buildDocView, hasConnectedWriter, leases, limits: agent };
 	const intents = new IntentEndpoint({
 		opener: new SessionOpener({
 			checkHello: createHelloCheck({ gaia }),
@@ -151,8 +158,15 @@ function createCollabServer({ gaiaUrl, port, secret, allowedOrigins = [], limits
 		handlers: new Map(Object.entries({
 			stop: createStopHandler(),
 			propose: createProposeHandler(writes),
-			note: createNoteHandler(writes)
+			note: createNoteHandler(writes),
+			lease: createLeaseHandler(writes),
+			'lease.release': createLeaseReleaseHandler(),
+			'stream.start': createStreamStartHandler(writes),
+			'stream.update': createStreamUpdateHandler(),
+			'stream.end': createStreamEndHandler(),
+			'stream.cancel': createStreamCancelHandler()
 		})),
+		createWork: ({ record, document, send }) => new SessionWork({ record, document, leases, limits: agent, send, logger }),
 		view: buildDocView,
 		limits: readyLimits(agent),
 		feed: { intervalMs: agent.feedIntervalMs, bufferBytes: agent.feedBufferBytes },

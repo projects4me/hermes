@@ -40,11 +40,12 @@ class IntentEndpoint {
 	 * @param {Object} options.limits The `limits` of `ready`
 	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed COLLAB_FEED_INTERVAL_MS, COLLAB_FEED_BUFFER_BYTES
 	 * @param {Number} options.maxFrameBytes
+	 * @param {Function} options.createWork function({record, document, send}) → a session's leases and streams
 	 * @param {Number} [options.helloTimeoutMs]
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
-		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, logger });
+	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, createWork, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
+		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, createWork, helloTimeoutMs, logger });
 		this.sessions = new Set();
 		this.webSocketServer = null;
 	}
@@ -86,6 +87,7 @@ class IntentEndpoint {
 			feed: this.feed,
 			maxFrameBytes: this.maxFrameBytes,
 			helloTimeoutMs: this.helloTimeoutMs,
+			createWork: this.createWork,
 			logger: this.logger,
 			onEnd: (record) => this.registry.release(record)
 		});

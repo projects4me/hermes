@@ -25,17 +25,20 @@ class IntentSession {
 	 * @param {Object} options
 	 * @param {WebSocket} options.socket The upgraded `ws` socket
 	 * @param {Object} options.opener SessionOpener
-	 * @param {Map<String, Function>} options.handlers Message type → handler({session, document, message, control}) → ok fields
+	 * @param {Map<String, Function>} options.handlers Message type → handler({session, document, message, control, work}) → ok
+	 *   fields; a handler that answers later calls `control.defer()` and replies through what it returns
 	 * @param {Function} options.view function(Y.Doc) → `{blocks, suggestions, notes}` (doc-view)
 	 * @param {Object} options.limits The `limits` of `ready`
 	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed Change feed timing and backpressure (§1.7)
 	 * @param {Number} options.maxFrameBytes Largest frame accepted
 	 * @param {Number} options.helloTimeoutMs Time allowed for `hello`
+	 * @param {Function} options.createWork function({record, document, send}) → the session's leases and streams
+	 *   (session-work)
 	 * @param {Function} options.onEnd function(record, reason), once, when an opened session ends
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, onEnd, logger = console }) {
-		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, onEnd, logger });
+	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, logger = console }) {
+		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, logger });
 		this.state = STATES.hello;
 		this.record = null;
 		this.document = null;
@@ -44,6 +47,7 @@ class IntentSession {
 		this.queue = Promise.resolve();
 		this.timer = null;
 		this.watchers = [];
+		this.work = null;
 	}
 
 	/**
@@ -150,7 +154,8 @@ class IntentSession {
 	}
 
 	/**
-	 * This function starts the change feed and the decision watcher of the session (§1.7).
+	 * This function starts the change feed and the decision watcher of the session (§1.7), and its leases and
+	 * streams (§1.5, §1.6).
 	 *
 	 * @method startFeed
 	 * @param {Object} view The view sent in the first `snapshot`
@@ -174,6 +179,8 @@ class IntentSession {
 		];
 		this.watchers[0].start(view);
 		this.watchers[1].start();
+		this.work = this.createWork({ record: this.record, document: this.document, send });
+		this.work.start();
 	}
 
 	/**
@@ -210,15 +217,25 @@ class IntentSession {
 		}
 		const session = this.record;
 		let endReason = null;
-		const control = { endAfterReply: (reason) => { endReason = reason; } };
+		let deferred = false;
+		const reply = this.replyOnce(ref);
+		const control = {
+			endAfterReply: (reason) => { endReason = reason; },
+			defer: () => {
+				deferred = true;
+				return reply;
+			}
+		};
 		try {
-			const fields = await handler({ session, document: this.document, message, control });
-			this.send(okFrame(ref, fields));
+			const fields = await handler({ session, document: this.document, message, control, work: this.work });
+			if (!deferred) {
+				reply.ok(fields);
+			}
 		} catch (error) {
 			if (!(error instanceof IntentError)) {
 				this.logger.error(`collab: agent session ${session.id} ${message.type} failed (${error.message})`);
 			}
-			this.send(errorFrame(ref, error instanceof IntentError ? error : new IntentError('internal', 'Unexpected server failure')));
+			reply.error(error instanceof IntentError ? error : new IntentError('internal', 'Unexpected server failure'));
 			return;
 		}
 		if (endReason !== null && this.state === STATES.ready) {
@@ -227,13 +244,36 @@ class IntentSession {
 	}
 
 	/**
-	 * This function ends an open session from the server side: `stopped`, then close 1000.
+	 * This function returns the answer of one message: exactly one `ok` or
+	 * `error`, whichever is sent first.
+	 *
+	 * @method replyOnce
+	 * @param {String} ref
+	 * @returns {{ok: Function, error: Function}} ok(fields), error(IntentError)
+	 * @private
+	 */
+	replyOnce(ref) {
+		let sent = false;
+		const once = (frame) => {
+			if (!sent) {
+				sent = true;
+				this.send(frame);
+			}
+		};
+		return { ok: (fields) => once(okFrame(ref, fields)), error: (error) => once(errorFrame(ref, error)) };
+	}
+
+	/**
+	 * This function ends an open session from the server side: the session's
+	 * streams are removed and its leases end (`lease.ended`), then `stopped`
+	 * and close 1000.
 	 *
 	 * @method end
 	 * @param {String} reason Reason of `stopped`
 	 * @private
 	 */
 	end(reason) {
+		this.work?.end();
 		this.send(stoppedFrame(reason));
 		this.close(CLOSE_EVENTS.stopped);
 		this.finish(reason);
@@ -323,6 +363,8 @@ class IntentSession {
 		const record = this.record;
 		this.watchers.forEach((watcher) => watcher.stop());
 		this.watchers = [];
+		this.work?.end();
+		this.work = null;
 		this.record = null;
 		this.document = null;
 		this.logger.log(`collab: agent session ${record.id} on ${record.documentName} ended (${reason})`);

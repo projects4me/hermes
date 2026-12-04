@@ -394,3 +394,32 @@ test('propose and note write to the doc people edit, answered with their ids, an
 	const changes = await session.next((frame) => frame.type === 'changes' && frame.suggestions.length > 0);
 	assert.deepEqual(changes.origin, ['self']);
 });
+
+test('a stream writes into the doc people edit, coalesces fast updates, and stop removes it and ends its lease', async (t) => {
+	const { server } = await setup(t, { agentLimits: { streamApplyMs: 200 } });
+	const writer = await person(t, server, 'writer-a');
+	writeBlock(writer, 'Contacts are kept', 'block0000001');
+	await waitFor(() => server.documents.get('doc:doc-1')?.getXmlFragment('default').length === 1);
+	const session = await openSession(t, server);
+	const [block] = session.snapshot.blocks;
+	const paragraph = (content) => ({ type: 'paragraph', content: [{ type: 'text', text: content }] });
+
+	session.send({ type: 'stream.start', ref: 's1', streamId: 'w1', readSet: [{ blockId: block.blockId, hash: block.hash }], after: block.blockId });
+	const started = await session.reply('s1');
+	assert.equal(started.type, 'ok', JSON.stringify(started));
+	session.send({ type: 'stream.update', ref: 'u1', streamId: 'w1', content: [paragraph('Na')] });
+	session.send({ type: 'stream.update', ref: 'u2', streamId: 'w1', content: [paragraph('Name')] });
+	session.send({ type: 'lease.release', ref: 'r1', leaseId: 'unknown' });
+	assert.equal((await session.reply('r1')).code, 'not_found', 'a waiting update does not hold up later messages');
+	assert.deepEqual(await session.reply('u1'), { type: 'ok', ref: 'u1', coalesced: true });
+	assert.deepEqual(await session.reply('u2'), { type: 'ok', ref: 'u2' });
+	await waitFor(() => writer.document.getXmlFragment('default').get(1)?.get(0)?.toString().includes('Name'));
+	assert.equal(writer.document.getXmlFragment('default').get(1).getAttribute('streaming'), true);
+
+	session.send({ type: 'stop', ref: 'x1', reason: 'done' });
+	await session.closed;
+	const tail = session.frames.slice(session.frames.findIndex((frame) => frame.ref === 'x1'));
+	assert.deepEqual(tail.map((frame) => frame.type), ['ok', 'lease.ended', 'stopped']);
+	assert.deepEqual(tail[1], { type: 'lease.ended', leaseId: started.leaseId, reason: 'stopped' });
+	await waitFor(() => writer.document.getXmlFragment('default').length === 1);
+});

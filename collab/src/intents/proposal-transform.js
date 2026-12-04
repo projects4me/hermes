@@ -119,7 +119,8 @@ function applyChange(tr, change, attrs, proposedBlock, index) {
  *
  * @method transformProposal
  * @param {Node} doc ProseMirror doc, the current content
- * @param {Array<Object>} changes Parsed changes, each with `nodes` for its parsed content
+ * @param {Array<Object>} changes Parsed changes, each with `nodes` for its parsed content (`streaming: true` on an
+ *   `insertBlocks` makes a streaming proposed block, for `stream.start`)
  * @param {Function} attributionOf function() → the attributes of a new suggestion, with a new id
  * @returns {{doc: Node, suggestionIds: Array<String>, blockIds: Array<String>}} The new doc, the suggestion id of
  *   each change in order, and the ids of the proposed blocks made, in order
@@ -137,7 +138,7 @@ function transformProposal(doc, changes, attributionOf) {
 		const proposedBlock = (op, nodes) => {
 			const blockId = freshBlockId(takenBlockIds);
 			blockIds.push(blockId);
-			return schema.nodes[PROPOSED_BLOCK].create({ ...attrs, op, streaming: false, [BLOCK_ID_ATTRIBUTE]: blockId }, nodes);
+			return schema.nodes[PROPOSED_BLOCK].create({ ...attrs, op, streaming: change.streaming === true, [BLOCK_ID_ATTRIBUTE]: blockId }, nodes);
 		};
 		applyChange(tr, change, attrs, proposedBlock, index);
 	});
