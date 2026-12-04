@@ -237,14 +237,17 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   accepted blocks in order, the pending `suggestions` and the `notes`.
 - **Requests.** Every later message carries a `ref` (unique in the session) and gets exactly one `ok` or `error`
   with that `ref`. A frame without a valid `ref` gets an `error` without one. Message types are a handler table in
-  `src/collab-server.js` (`src/intents/handlers/`): `stop`, `propose` and `note`.
-- **Writes** (`propose`, `note`, contract §1.4, §1.5, §1.8) are refused with `no_writer` while no person with
+  `src/collab-server.js` (`src/intents/handlers/`): `stop`, `propose`, `note`, `lease`, `lease.release` and
+  `stream.start|update|end|cancel`. A handler whose answer comes later (`stream.update`) replies through
+  `control.defer()`, so it does not hold up the session's next messages.
+- **Writes** (`propose`, `note`, `lease`, `stream.start`, contract §1.4, §1.5, §1.8) are refused with `no_writer` while no person with
   write access is connected, then checked in the contract's order, answering the first failure only: shape and
   limits (`bad_message`, `too_large`), every target in the read set (`bad_message`), read-set hashes (`stale`,
   `details.changed`), targets exist (`unknown_block`) and offsets or block ranges fit the doc (`bad_message`),
   content valid in the Deltos schema without ids, suggestion marks or proposed blocks (`invalid_content`), no
-  target inside a pending suggestion (`conflict`, `details.suggestionId`), pending limits (`too_many_pending`). The
-  shared checks are `src/intents/write-checks.js`, for leases and streams to reuse.
+  target inside a pending suggestion (`conflict`, `details.suggestionId`), no target leased by another agent session
+  (`lease_conflict`, `details.heldBy`), pending limits (`too_many_pending`). The shared checks are
+  `src/intents/write-checks.js`.
 - **`propose`** applies all its changes in one Yjs transaction with origin `agent:<sessionId>`, or none:
   `insertBlocks` and `deleteBlocks` as one proposed block, `replaceBlocks` as a delete and an insert proposed block
   with one suggestion id, `replaceText` as `suggestionDelete` on the range and `suggestionInsert` after it (a
@@ -255,13 +258,34 @@ path **`/intents`**, one JSON text frame per message. The full contract is
 - **`note`** adds a Y.Map to the `notes` map, keyed by a new id (`n_` + 12 characters, answered as `ok.noteId`),
   with the fields of §1.5. While a doc is loaded, an open note whose block leaves the doc becomes `orphaned`
   (`src/intents/note-orphans.js`, transaction origin `notes`).
+- **Leases** (contract §1.6, `src/intents/lease-book.js`, shared by every session; `lease-watcher.js` per
+  session). `lease` answers `leaseId` and `editsLeft` (`COLLAB_LEASE_EDITS`); at most `COLLAB_AGENT_MAX_LEASES`
+  per session. After every Yjs update the session's leases are judged (`lease-edits.js`): an update from a
+  person's connection (with a user id) that changes the accepted-view hash of a leased block counts one edit,
+  once per update; agent and server transactions and suggestion decisions (an update that removes a pending
+  suggestion id) do not count. A lease ends, with `{"type": "lease.ended", "leaseId", "reason"}`, on
+  `lease.release` (`released`), after the edit count (`edits`), when none of its blocks is left (`deleted`), when
+  a restore removes one of them (`restored`) and when the session ends (`stopped`).
+- **Streams** (contract §1.5, `src/intents/session-streams.js`, `stream-content.js`). `stream.start` inserts a
+  proposed block (op `insert`, `streaming: true`, one empty paragraph) after `after`, leases it and answers
+  `suggestionIds`, `blockIds` and `leaseId`; at most `COLLAB_AGENT_MAX_STREAMS` open, and a `streamId` is used
+  once per session. `stream.update` replaces the block's content (an empty list: one empty paragraph); a stream is
+  written at most once per `COLLAB_STREAM_APPLY_MS`: a sooner update waits for the end of the interval and is
+  answered then, and when a newer one arrives first the waiting one is answered `ok` with `coalesced: true`.
+  `stream.end` writes the final content (without `content`: the waiting update, if any) with `streaming: false`
+  and answers `removed: false`; a stream ended with `content: []`, or without any content ever sent, is removed
+  (`removed: true`). `stream.end` and `stream.cancel` free the stream's lease without `lease.ended`. A stream is
+  removed by `stream.cancel`, its lease ending for any reason but `released` (a person rejecting the block ends it
+  as `deleted`), and the session's end; a waiting update is then answered `not_found`, as is every later message
+  for the stream. Stream writes have the session's origin, so they are never read as decisions.
 - **`stop`** `{"type": "stop", "ref": "…", "reason": "done|cancelled|failed"}`: `ok`, then
-  `{"type": "stopped", "reason": …}` and close `1000`. Closing the socket without `stop` ends the session as
+  `lease.ended` (`stopped`) for each lease left, `{"type": "stopped", "reason": …}` and close `1000`; open streams
+  are removed. Closing the socket without `stop` ends the session as
   `disconnected`. Either way the session's slot is freed.
 - **Logs** name session ids, request ids, doc names, message types and error codes only: never a token or a frame.
 
-Not built yet: `stream`, leases, the message rate limit (`rate_limited`) and the access re-check of agent
-sessions.
+Not built yet: the message rate limit (`rate_limited`, including `maxStreamUpdatesPerSecond`), the no-writer
+read-only mode and the access re-check of agent sessions (ah-5323).
 
 ## Configuration
 
@@ -277,7 +301,7 @@ sessions.
 | `COLLAB_AGENT_SESSIONS_PER_DOC` | `3` | Open agent sessions on one doc |
 | `COLLAB_AGENT_MAX_FRAME_BYTES` | `262144` (256 KB) | Largest frame from an agent |
 | `COLLAB_FEED_INTERVAL_MS`, `COLLAB_FEED_BUFFER_BYTES` | `250`, `1048576` | Least time between two `changes` to one session; queued feed that triggers a resync `snapshot` (contract §1.7) |
-| `COLLAB_AGENT_MAX_CHANGES`, `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS`, `COLLAB_AGENT_MAX_OPEN_NOTES`, `COLLAB_AGENT_MAX_STREAMS`, `COLLAB_AGENT_MAX_LEASES`, `COLLAB_STREAM_APPLY_MS`, `COLLAB_LEASE_EDITS` | `50`, `20`, `100`, `2`, `5`, `100`, `5` | Agent limits of contract §1.10, sent in `ready.limits`; enforced when writes, streams and leases are built |
+| `COLLAB_AGENT_MAX_CHANGES`, `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS`, `COLLAB_AGENT_MAX_OPEN_NOTES`, `COLLAB_AGENT_MAX_STREAMS`, `COLLAB_AGENT_MAX_LEASES`, `COLLAB_STREAM_APPLY_MS`, `COLLAB_LEASE_EDITS` | `50`, `20`, `100`, `2`, `5`, `100`, `5` | Agent limits of contract §1.10, sent in `ready.limits`; enforced by the writes, streams and leases |
 
 ## Run
 

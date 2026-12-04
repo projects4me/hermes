@@ -172,14 +172,17 @@ on, each with the hash it read.
 ```
 
 - `stream.start` checks the read set, inserts an empty proposed block (op `insert`, `streaming: true`) after
-  `after`, takes a lease on it (§1.6) and answers `ok` with its `suggestionIds: [id]` and `blockIds: [id]`.
+  `after`, takes a lease on it (§1.6) and answers `ok` with its `suggestionIds: [id]`, `blockIds: [id]` and the
+  `leaseId`, so the agent can match a later `lease.ended` to the stream. A `streamId` is used once per session
+  (`bad_message`).
 - `stream.update` **replaces** the proposed block's whole content with `content` (the agent renders what it has
   so far, Clio's model). Replacing, not appending, keeps a lost or coalesced update harmless. The server applies
   at most one update per `COLLAB_STREAM_APPLY_MS` (100 ms) per stream: when updates arrive faster, it applies the
   latest and answers the skipped ones `ok` with `coalesced: true`. An update over
   `maxStreamUpdatesPerSecond` is `rate_limited`.
 - `stream.end` applies the final content (optional; without it the last update stands) and sets
-  `streaming: false`. A stream ended with empty content is removed.
+  `streaming: false`. A stream ended with empty content, or that never got any, is removed. `ok` carries
+  `removed` (boolean). `stream.end` and `stream.cancel` end the stream's lease without a `lease.ended`.
 - `stream.cancel` removes the proposed block. So does the end of the session, the lease ending (§1.6) or the
   person rejecting it: the agent then gets `suggestion` with `state: "rejected"` (or `lease.ended`) and must stop
   writing; further updates are `not_found`.

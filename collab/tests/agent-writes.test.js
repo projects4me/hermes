@@ -6,6 +6,7 @@ const { buildDocView } = require('../src/intents/doc-view');
 const { createProposeHandler } = require('../src/intents/handlers/propose');
 const { createNoteHandler } = require('../src/intents/handlers/note');
 const { watchNoteOrphans } = require('../src/intents/note-orphans');
+const { LeaseBook } = require('../src/intents/lease-book');
 const { element, text, ydocWith } = require('./support/ydoc-builder');
 
 const SESSION = Object.freeze({ id: 'sess-1', documentName: 'doc:doc-1', requestId: 'req-1', userId: 'agent-1', actedFor: 'user-a' });
@@ -18,7 +19,7 @@ const insertMark = (id) => ({ suggestionInsert: { id, source: 'agent', authorId:
 const newParagraph = (content) => ({ type: 'paragraph', content: [{ type: 'text', text: content }] });
 
 function handlers({ writer = true, limits = {} } = {}) {
-	const options = { view: buildDocView, hasConnectedWriter: () => writer, limits: { ...LIMITS, ...limits }, now: () => NOW };
+	const options = { view: buildDocView, hasConnectedWriter: () => writer, leases: new LeaseBook(), limits: { ...LIMITS, ...limits }, now: () => NOW };
 	return { propose: createProposeHandler(options), note: createNoteHandler(options) };
 }
 

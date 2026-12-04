@@ -2,7 +2,7 @@
  * The checks every agent write shares (contract §1.4, §1.9), in the order the
  * server runs them: the read set's shape, every target in the read set, the
  * read set still fresh, every target existing, and the pending limits. The
- * write handlers (`propose`, `note`, and later `lease` and `stream.start`)
+ * write handlers (`propose`, `note`, `lease` and `stream.start`)
  * call them in that order, with their own content and conflict checks
  * between, so the agent gets the first failure only.
  */
@@ -93,6 +93,25 @@ function checkReadSet({ readSet, targets, blocks }) {
 }
 
 /**
+ * This function refuses a write that targets a block another agent session
+ * leased (§1.4 step 6, §1.6). People are never refused by a lease.
+ *
+ * @method checkLeases
+ * @param {Object} options
+ * @param {Object} options.leases LeaseBook
+ * @param {{id: String, documentName: String}} options.session
+ * @param {Array<String>} options.targets Every block the write targets
+ * @throws {IntentError} `lease_conflict`, `details.heldBy` (the session id) and `blockId`
+ * @public
+ */
+function checkLeases({ leases, session, targets }) {
+	const held = leases.heldByOther(session.documentName, targets, session.id);
+	if (held !== null) {
+		throw new IntentError('lease_conflict', 'Target is leased by another agent session', { heldBy: held.sessionId, blockId: held.blockId });
+	}
+}
+
+/**
  * This function refuses a write that would take the session's open items
  * over their limit (§1.4 step 7).
  *
@@ -121,4 +140,4 @@ function unique(values) {
 	return [...new Set(values)];
 }
 
-module.exports = { isShortString, checkWriter, parseReadSet, checkReadSet, checkPending };
+module.exports = { isShortString, checkWriter, parseReadSet, checkReadSet, checkLeases, checkPending };

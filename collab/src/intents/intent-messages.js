@@ -129,6 +129,16 @@ function suggestionFrame({ id, state, by }) {
 }
 
 /**
+ * @method leaseEndedFrame
+ * @param {{leaseId: String, reason: String}} ended
+ * @returns {String} JSON
+ * @public
+ */
+function leaseEndedFrame({ leaseId, reason }) {
+	return JSON.stringify({ type: 'lease.ended', leaseId, reason });
+}
+
+/**
  * @method stoppedFrame
  * @param {String} reason
  * @returns {String} JSON
@@ -193,6 +203,7 @@ module.exports = {
 	snapshotFrame,
 	changesFrame,
 	suggestionFrame,
+	leaseEndedFrame,
 	stoppedFrame,
 	parseHello,
 	checkVersions

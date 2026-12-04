@@ -4,7 +4,7 @@
  * §1.4 and the agent gets the first failure only.
  */
 const { IntentError } = require('../intent-messages');
-const { checkPending, checkReadSet, checkWriter } = require('../write-checks');
+const { checkLeases, checkPending, checkReadSet, checkWriter } = require('../write-checks');
 const { parseNote } = require('../note-message');
 const { agentAttribution, agentOrigin, newNoteId } = require('../attribution');
 const { NOTE_STATES, addNote, noteIds } = require('../note-store');
@@ -16,12 +16,13 @@ const { NOTE_STATES, addNote, noteIds } = require('../note-store');
  * @param {Object} options
  * @param {Function} options.view function(Y.Doc) → the doc view (doc-view)
  * @param {Function} options.hasConnectedWriter function(documentName) → Boolean
+ * @param {Object} options.leases LeaseBook
  * @param {{maxOpenNotes: Number}} options.limits
  * @param {Function} [options.now] function() → Date
  * @returns {Function} function({session, document, message}) → `{noteId}`
  * @public
  */
-function createNoteHandler({ view, hasConnectedWriter, limits, now = () => new Date() }) {
+function createNoteHandler({ view, hasConnectedWriter, leases, limits, now = () => new Date() }) {
 	return function note({ session, document, message }) {
 		checkWriter(hasConnectedWriter(session.documentName));
 		const { readSet, blockId, text, quote, severity } = parseNote(message);
@@ -34,6 +35,7 @@ function createNoteHandler({ view, hasConnectedWriter, limits, now = () => new D
 			const suggestion = docView.suggestions.find((candidate) => candidate.blockIds.includes(block.parentId));
 			throw new IntentError('conflict', 'Target is inside a pending suggestion', { suggestionId: suggestion?.id ?? null, blockId });
 		}
+		checkLeases({ leases, session, targets: [blockId] });
 		const open = docView.notes.filter((candidate) => candidate.requestId === session.requestId && candidate.state === NOTE_STATES.open).length;
 		checkPending({ open, adding: 1, limit: limits.maxOpenNotes, what: 'notes' });
 
