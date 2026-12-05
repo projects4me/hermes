@@ -49,8 +49,8 @@ The token travels in the first frame, not in the URL, so it never reaches access
 
 On `hello` the server calls Gaia with the agent's token, as for a person (README "Access"):
 
-1. `GET /api/v1/user/me?include=aclPermissions`: the token must be valid and the agent user must have an allowed
-   `doc.get`.
+1. `GET /api/v1/user/me?include=aclPermissions`: the token must be valid and the agent user's `doc.get` must not
+   be denied (no row allows, as for a person: README "Access").
 2. `GET /api/v1/doc/<docId>`: 401, 403 or 404 refuse. A `locked` doc refuses (`doc_locked`).
 3. `GET /api/v1/docassist/<requestId>`: it must exist, have `docId` equal to `docId`, name this agent user as its
    agent, and be in an open state (not finished, failed or cancelled). Otherwise `request_mismatch`.
@@ -321,7 +321,7 @@ it is accepted. The long-term record is `Docassist`.
 | `bad_message` | Not JSON, unknown `type`, missing or wrong field, target not in read set | no (`4400` before `ready`) |
 | `protocol_version` / `schema_version` | `hello` versions differ from the server's | `4409` |
 | `unauthenticated` | Token refused by Gaia, or no `hello` in 5 s | `4401` |
-| `forbidden` | No `doc.get`, doc not visible, or access lost on re-check | `4403` |
+| `forbidden` | `doc.get` denied, doc not visible, or access lost on re-check | `4403` |
 | `request_mismatch` | `Docassist` missing, for another doc or agent, or closed | `4403` |
 | `doc_locked` | Doc locked (at `hello`, or on re-check) | `4403` |
 | `no_writer` | No person with write access connected | at `hello`: `4403`; later: no |

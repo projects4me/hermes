@@ -41,7 +41,7 @@ async function setup(t, { timings = {}, agentLimits = {} } = {}) {
 	gaia.addUser('reader', { id: 'user-r', permissions: READER });
 	gaia.addUser('agent-token', { id: 'agent-1', permissions: AGENT });
 	gaia.addUser('agent-2-token', { id: 'agent-2', permissions: AGENT });
-	gaia.addUser('no-get-token', { id: 'agent-3', permissions: { 'doc.update': 1 } });
+	gaia.addUser('no-get-token', { id: 'agent-3', permissions: { 'doc.get': 0, 'doc.update': 1 } });
 	gaia.addUser('other-docs-token', { id: 'agent-4', permissions: AGENT, docIds: ['doc-other'] });
 	gaia.addAssist('req-1', { docId: 'doc-1', agentUserId: 'agent-1', requestedBy: 'user-a' });
 	gaia.addAssist('req-2', { docId: 'doc-1', agentUserId: 'agent-1', requestedBy: 'user-a' });
@@ -152,6 +152,17 @@ test('an /intents request with an Origin header is refused with 403', async (t) 
 	const { server } = await setup(t);
 	const client = agent(t, server, { Origin: 'http://localhost:4200' });
 	await assert.rejects(client.opened, (error) => error.status === 403);
+});
+
+test('an agent with no doc permission rows passes the hello check, as the permissive default allows', async (t) => {
+	const { gaia, server } = await setup(t);
+	gaia.addUser('no-rows-token', { id: 'agent-5', permissions: {} });
+	gaia.addAssist('req-no-rows', { docId: 'doc-1', agentUserId: 'agent-5', requestedBy: 'user-a' });
+	await person(t, server, 'writer-a');
+
+	const client = await openSession(t, server, { token: 'no-rows-token', requestId: 'req-no-rows' });
+
+	assert.equal(client.ready.type, 'ready');
 });
 
 test('hello is required within the timeout, as JSON text', async (t) => {

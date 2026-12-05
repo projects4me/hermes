@@ -3,7 +3,8 @@
  * agent is, that it may read the doc, and which Docassist request (and so
  * which user) it acts for. Gaia decides; this module only reads its answers.
  */
-const { allowedEntities, canOpen, isLocked } = require('../access');
+const { userIdOf, canOpen, isLocked } = require('../access');
+const { permissionsOf } = require('../permissions');
 const { IntentError } = require('./intent-messages');
 
 const REFUSED_STATUSES = new Set([401, 403, 404]);
@@ -12,7 +13,7 @@ const CLOSED_ASSIST_STATUSES = new Set(['done', 'failed', 'cancelled']);
 /**
  * This function returns the check run on an agent's `hello`, with the
  * agent's own token:
- * 1. `GET /api/v1/user/me?include=aclPermissions`: a valid token with `doc.get`;
+ * 1. `GET /api/v1/user/me?include=aclPermissions`: a valid token whose `doc.get` is not denied;
  * 2. `GET /api/v1/doc/<docId>`: readable and not locked;
  * 3. `GET /api/v1/docassist/<requestId>`: for this doc, naming this agent user, still open.
  *
@@ -54,12 +55,12 @@ function createHelloCheck({ gaia }) {
 	 */
 	return async function checkHello({ token, docId, requestId }) {
 		const me = await askGaia(() => gaia.getMe(token), 'unauthenticated', 'Token refused');
-		const userId = me?.data?.id;
-		if (userId === undefined || userId === null) {
+		const userId = userIdOf(me);
+		if (userId === null) {
 			throw new IntentError('unauthenticated', 'Token refused');
 		}
-		if (!canOpen(allowedEntities(me))) {
-			throw new IntentError('forbidden', 'No doc.get permission');
+		if (!canOpen(permissionsOf(me))) {
+			throw new IntentError('forbidden', 'doc.get denied');
 		}
 		const doc = await askGaia(() => gaia.getDoc(token, docId), 'forbidden', 'Doc not readable');
 		const projectId = doc?.data?.attributes?.projectId;
@@ -70,10 +71,10 @@ function createHelloCheck({ gaia }) {
 			throw new IntentError('doc_locked', 'Doc is locked');
 		}
 		const assist = await askGaia(() => gaia.getAssist(token, requestId), 'request_mismatch', 'Request not found');
-		if (!matches(assist, { docId, userId: String(userId) })) {
+		if (!matches(assist, { docId, userId })) {
 			throw new IntentError('request_mismatch', 'Request is not an open request of this agent on this doc');
 		}
-		return { userId: String(userId), docId, projectId: String(projectId), requestId, actedFor: assist.requestedBy };
+		return { userId, docId, projectId: String(projectId), requestId, actedFor: assist.requestedBy };
 	};
 }
 
