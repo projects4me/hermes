@@ -232,7 +232,8 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   re-checked with its own token (hello steps 1 to 3): a refusal, a locked or deleted doc or a closed request sends
   `stopped` (`access_lost`, `locked`, `deleted`, `request_closed`) and closes (`4403`; `1000` for `deleted`). When the
   last person with write access leaves, open streams end (`lease.ended`, reason `no_writer`) and the session stays
-  open, read-only: `propose`, `stream.start` and `note` answer `no_writer` until a writer returns.
+  open, read-only: `propose`, `stream.start` and `note` answer `no_writer` until a writer returns. When the doc
+  unloads (no one is connected), its sessions end with `stopped` `unloaded` and close `1000` (D-033).
 - **`hello`** must be the first frame, within 5 s (else `unauthenticated`, close `4401 hello timeout`):
   `{"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "docId": "…", "requestId": "<Docassist id>", "token": "…"}`.
   The token is the agent user's own Gaia token, in the frame and never in the URL; it is never logged.

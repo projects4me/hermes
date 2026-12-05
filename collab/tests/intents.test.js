@@ -502,6 +502,8 @@ test('a re-check that cannot reach Gaia ends the session only for locked and acc
 test('when the last writer leaves, streams end with no_writer and the session is read-only until a writer returns', async (t) => {
 	const { server } = await setup(t);
 	const writer = await withBlock(t, server);
+	// A reader keeps the doc loaded; with no one connected it unloads and the session ends (`unloaded`).
+	await person(t, server, 'reader');
 	const session = await openSession(t, server);
 	const started = await startStream(session);
 	assert.equal(started.type, 'ok', JSON.stringify(started));
@@ -549,4 +551,71 @@ test('a frame over maxFrameBytes closes the session with 1009', async (t) => {
 	const session = await openSession(t, server);
 	session.send({ type: 'lease.release', ref: 'big', leaseId: 'x'.repeat(3000) });
 	assert.equal((await session.closed).code, 1009);
+});
+
+const textBlock = (content) => ({ type: 'paragraph', content: [{ type: 'text', text: content }] });
+
+/** The person leaves, the doc unloads, and the person comes back to a newly loaded doc. */
+async function unloadAndReconnect(t, server, writer) {
+	const unloaded = server.documents.get('doc:doc-1');
+	writer.leave();
+	await waitFor(() => !server.documents.has('doc:doc-1'));
+	const back = await person(t, server, 'writer-a');
+	assert.notEqual(server.documents.get('doc:doc-1'), unloaded, 'the reconnect loads a new document');
+	return back;
+}
+
+test('a session ends with unloaded when its doc unloads, with its streams and leases', { timeout: 10000 }, async (t) => {
+	const { server } = await setup(t);
+	const writer = await withBlock(t, server);
+	const session = await openSession(t, server);
+	const started = await startStream(session);
+	assert.equal(started.type, 'ok', JSON.stringify(started));
+
+	await unloadAndReconnect(t, server, writer);
+	const closed = await session.closed;
+	assert.equal(closed.code, 1000);
+	assert.deepEqual(session.frames.at(-1), { type: 'stopped', reason: 'unloaded' });
+	assert.ok(session.frames.some((frame) => frame.type === 'lease.ended' && frame.leaseId === started.leaseId));
+});
+
+test('after its doc unloads, a session cannot write to the old document or save it to Gaia', { timeout: 10000 }, async (t) => {
+	const { server, gaia } = await setup(t);
+	const writer = await withBlock(t, server);
+	const session = await openSession(t, server);
+	const [block] = session.snapshot.blocks;
+
+	const back = await unloadAndReconnect(t, server, writer);
+	const writes = gaia.writes().length;
+	if (session.ws.readyState === WebSocket.OPEN) {
+		session.send({
+			type: 'propose', ref: 'p1', reason: 'x', readSet: [{ blockId: block.blockId, hash: block.hash }],
+			changes: [{ op: 'insertBlocks', after: block.blockId, content: [textBlock('Late')] }]
+		});
+	}
+	assert.equal((await session.closed).code, 1000);
+	assert.ok(session.frames.some((frame) => frame.type === 'stopped' && frame.reason === 'unloaded'));
+	// Long enough for a render the late write could have scheduled to go idle and save.
+	await new Promise((resolve) => setTimeout(resolve, 700));
+	assert.equal(gaia.writes().length, writes, 'nothing is saved to Gaia from the old document');
+	assert.equal(back.document.getXmlFragment('default').length, 1);
+	assert.equal(server.documents.get('doc:doc-1').getXmlFragment('default').length, 1);
+});
+
+test('a new session on the reloaded doc writes live to the reconnected person', { timeout: 10000 }, async (t) => {
+	const { server } = await setup(t);
+	const writer = await withBlock(t, server);
+	const first = await openSession(t, server);
+	const back = await unloadAndReconnect(t, server, writer);
+	await first.closed;
+
+	const session = await openSession(t, server, { requestId: 'req-2' });
+	assert.equal(session.ready.type, 'ready', JSON.stringify(session.ready));
+	const [block] = session.snapshot.blocks;
+	session.send({
+		type: 'propose', ref: 'p1', reason: 'x', readSet: [{ blockId: block.blockId, hash: block.hash }],
+		changes: [{ op: 'insertBlocks', after: block.blockId, content: [textBlock('Fields')] }]
+	});
+	assert.equal((await session.reply('p1')).type, 'ok');
+	await waitFor(() => back.document.getXmlFragment('default').length === 2);
 });

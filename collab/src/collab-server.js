@@ -103,6 +103,8 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 	// Set below; the callbacks only run once the server is up.
 	let server;
 	const findDocument = (documentName) => server.documents.get(documentName);
+	// A document object Hocuspocus has unloaded is never rendered or saved again.
+	const isLoaded = (documentName, document) => findDocument(documentName) === document;
 	const recheck = new AccessRecheck({ authenticate, findDocument, store, logger });
 	const broadcast = (documentName, message) => findDocument(documentName)?.broadcastStateless(message);
 	const health = new SaveHealth({ unsavedAfterMs, notify: broadcast });
@@ -204,7 +206,12 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 
 	const renders = new RenderScheduler({
 		idleMs: renderIdleMs,
-		onIdle: (documentName, document) => saves.trySave(documentName, document, true)
+		onIdle: (documentName, document) => {
+			if (isLoaded(documentName, document)) {
+				return saves.trySave(documentName, document, true);
+			}
+			return undefined;
+		}
 	});
 
 	// Saves a migrated doc once, with the token of the first writer to open it.
@@ -302,6 +309,9 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 		async onChange({ documentName, document, socketId, transactionOrigin }) {
 			// A restore or an agent's write is a change like a client's: Hocuspocus saves it, and it is rendered
 			// when the doc goes idle.
+			if (!isLoaded(documentName, document)) {
+				return;
+			}
 			if (socketId || transactionOrigin === RESTORE_ORIGIN || isAgentOrigin(transactionOrigin)) {
 				renders.changed(documentName, document);
 				versions.changed(documentName, document);
@@ -341,6 +351,8 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 		},
 
 		async afterUnloadDocument({ instance, documentName }) {
+			// The sessions read and write the document they opened on, so they end with it.
+			intents.unloaded(documentName, instance.documents.get(documentName));
 			if (instance.documents.has(documentName)) {
 				return;
 			}

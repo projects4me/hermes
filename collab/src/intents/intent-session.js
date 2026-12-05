@@ -155,6 +155,30 @@ class IntentSession {
 	}
 
 	/**
+	 * This function ends the session because its document was unloaded
+	 * (§1.2 "While connected"): `stopped` with `unloaded`, then close 1000.
+	 * The agent opens a new session on the doc loaded again.
+	 *
+	 * @method stopUnloaded
+	 * @public
+	 */
+	stopUnloaded() {
+		if (this.state === STATES.ready) {
+			this.end('unloaded');
+		}
+	}
+
+	/**
+	 * @method isOn
+	 * @param {Y.Doc} [document]
+	 * @returns {Boolean} Whether the session reads and writes that document object
+	 * @public
+	 */
+	isOn(document) {
+		return document !== undefined && this.document === document;
+	}
+
+	/**
 	 * This function ends the session's open streams when the last person with
 	 * write access left (§1.2 "While connected"). The session stays open,
 	 * read-only: its write handlers refuse `no_writer` until a writer returns.

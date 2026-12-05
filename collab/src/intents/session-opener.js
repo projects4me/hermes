@@ -58,6 +58,11 @@ class SessionOpener {
 		}
 		try {
 			const checkpointVersionId = await this.takeCheckpoint(documentName, document, identity.requestId);
+			if (this.findDocument(documentName) !== document || !this.hasConnectedWriter(documentName)) {
+				// The last writer left during the checkpoint, or the doc unloaded (or was loaded again as a new
+				// document): the session would have no writer, or no document, to work on.
+				throw new IntentError('no_writer', 'No person with write access is connected to the doc');
+			}
 			return { record, document, checkpointVersionId };
 		} catch (error) {
 			// Every failure after `reserve` frees the slot.
