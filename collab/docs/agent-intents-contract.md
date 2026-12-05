@@ -83,8 +83,13 @@ followed by a `snapshot` (§1.7). `checkpointVersionId` is the version the serve
 a `locked` doc, a `deleted` doc or a closed request ends the session: `stopped` with `access_lost`, `locked`,
 `deleted` or `request_closed`, then close (`4403`, and `1000` for `deleted`). A re-check Gaia cannot answer ends the
 session only for the reasons `locked` and `access`. When the last person with write access leaves, open streams end
-(`lease.ended` with reason `no_writer`) and the session stays open, read-only, until a writer returns; `propose`,
-`stream.start` and `note` are refused with `no_writer` meanwhile.
+(`lease.ended` with reason `no_writer`) and the session stays open, read-only, until a writer returns (while a reader
+keeps the doc loaded); `propose`, `stream.start` and `note` are refused with `no_writer` meanwhile. When the doc
+unloads (for example its last connection closed after a missed ping or a reconnect), every session on it ends with
+`stopped` `unloaded` and close `1000`, its streams removed and its leases ended (`lease.ended` `stopped`): a session
+reads and writes the document it opened on, and a reconnect loads a new one. The agent opens a new session once a
+person is back. A `hello` whose doc unloads, or whose last writer leaves, while it takes its checkpoint is refused
+with `no_writer`.
 
 ### 1.3 Requests and replies
 
@@ -339,7 +344,7 @@ it is accepted. The long-term record is `Docassist`.
 | `internal` | Unexpected server failure; nothing was applied | no |
 
 `stopped` is sent before every server-side close after `ready`:
-`{"type": "stopped", "reason": "done|cancelled|failed|disconnected|locked|deleted|access_lost|request_closed|schema_version"}`.
+`{"type": "stopped", "reason": "done|cancelled|failed|disconnected|locked|deleted|access_lost|request_closed|schema_version|unloaded"}`.
 
 ### 1.10 Limits and batching of agent writes
 

@@ -167,6 +167,30 @@ class IntentEndpoint {
 	}
 
 	/**
+	 * This function ends the agent sessions on a doc that Hocuspocus unloaded
+	 * (§1.2 "While connected"): each one still on the unloaded document gets
+	 * `stopped` with `unloaded`, so nothing writes to that document again. A
+	 * session on the document still loaded (the unload was called off) stays.
+	 *
+	 * @method unloaded
+	 * @param {String} documentName
+	 * @param {Y.Doc} [loaded] The document loaded under that name now, if any
+	 * @public
+	 */
+	unloaded(documentName, loaded) {
+		this.sessions.forEach((session) => {
+			if (!session.isOpenOn(documentName) || session.isOn(loaded)) {
+				return;
+			}
+			try {
+				session.stopUnloaded();
+			} catch (error) {
+				this.logger.error(`collab: agent session on an unloaded doc not ended (${error?.name})`);
+			}
+		});
+	}
+
+	/**
 	 * This function ends every agent connection, when the server stops.
 	 *
 	 * @method closeAll

@@ -340,6 +340,15 @@ are out of scope here.
 | Rationale | `aclPermissions` lists only stored rows (Gaia's `user_permissions` view), and Gaia and Prometheus both allow a missing row. Reading a missing row as denied refused users that Gaia serves the doc to, for example a role created before Docs existed, so the editor never appeared. Gaia stays the authority: the server reads the doc with the user's token and saves with a writer's own token. |
 | Implications | Prometheus' acl service also allows a missing row, but for an entity with rows from several roles it reads the first row; collab follows Gaia, which enforces the request. Gaia's restrictive mode (missing rows deny) is not followed: with it on, a user without a `doc.update` row would get a writable connection whose edits reach other peers in memory, while Gaia refuses their saves. Following the configured mode is a follow-up. |
 
+### D-033 — An agent session ends when its document unloads
+
+| | |
+|---|---|
+| Status | Accepted (ah-5407); amends the agent intents contract (D-027), protocol version 1 |
+| Decision | An agent session reads and writes the Y.Doc object it opened on. When Hocuspocus unloads that document (`afterUnloadDocument`, for example after the last person's connection closed on a missed ping or a reconnect), every ready session still on it ends with `stopped` reason `unloaded` and close `1000`; its streams end and its leases get `lease.ended` `stopped`. A session on the document loaded under that name now (the unload was called off because someone reconnected) stays. A `hello` whose doc unloads, or whose last writer leaves, while its checkpoint is taken is refused with the existing `no_writer`. The render and save paths ignore a document object that is no longer the loaded one. |
+| Rationale | After an unload a reconnecting person gets a new Y.Doc, so a session left on the old one wrote into a document no one sees and no one saves, while answering `ok`. Ending in `afterUnloadDocument`, not `beforeUnloadDocument`, avoids killing sessions for an unload Hocuspocus then calls off; the document identity check makes the end exact. Moving a live session to the new document was turned down: its snapshot, read set hashes and leases belong to the old one. |
+| Implications | `unloaded` is a new `stopped` reason (contract §1.2, §1.9); agents must handle it, Ares by opening a new session once a person is back (follow-up in A Ares). With no reader connected, the last writer leaving now unloads the doc and ends the session `unloaded` rather than leaving it read-only. |
+
 ---
 
 ## Open questions
