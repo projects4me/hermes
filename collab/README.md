@@ -16,12 +16,24 @@ Dockerfile and compose service, and shares no code with it (ADR D-022 in `../doc
 
 On connect the server calls Gaia with the client's token:
 
-1. `GET /api/v1/user/me?include=aclPermissions`. A token Gaia refuses, or a user without an allowed `doc.get`
-   permission, is refused.
+1. `GET /api/v1/user/me?include=aclPermissions`. A token Gaia refuses, or a user whose `doc.get` is denied, is
+   refused.
 2. `GET /api/v1/doc/<docId>`. A 401, 403 or 404 is refused.
 
-The connection is **read-only** when the user has no allowed `doc.update` or the doc is `locked`. The server
-drops updates from read-only connections.
+The connection is **read-only** when the user's `doc.update` is denied or the doc is `locked`. The server drops
+updates from read-only connections.
+
+A permission is resolved as in Gaia's default permissive mode (Gaia rbac D-014; ADR D-032):
+
+- `aclPermissions` lists only the rows stored for the user's roles; Gaia leaves `included` out when there are none.
+- An explicit row decides: `1`, `2` or `true` allows, anything else denies. With rows from several roles, any
+  allowing row allows, as Gaia combines them.
+- An entity with no row is allowed, as Gaia's permissive default does. Gaia's restrictive mode (missing rows deny)
+  is not followed yet.
+- A `user/me` body without a user id, or with an `included` that is present but not a list (`null` included),
+  allows nothing.
+- Gaia stays the authority: the server reads the doc with the user's token and saves with a writer's own token, so
+  Gaia enforces every read and write.
 
 When a browser sends an `Origin` header, it must be in `COLLAB_ALLOWED_ORIGINS` (when that list is set); otherwise
 the WebSocket upgrade is refused with 403. Clients that send no `Origin` (not browsers) are let through to the
@@ -97,7 +109,7 @@ requester is the author). `name` is trimmed and must be 1 to 200 characters. Fai
 | Code | Meaning |
 |---|---|
 | `invalid` | `name` is missing, not a string, empty after trim or over 200 characters. |
-| `forbidden` | The requester may not update the doc (no `doc.update`, or a read-only connection). |
+| `forbidden` | The requester may not update the doc (`doc.update` denied, or a read-only connection). |
 | `doc_locked` | The doc is locked. |
 | `failed` | Gaia refused or is down. Nothing is retried in the background; the person can ask again. |
 
@@ -116,7 +128,7 @@ it is a string of at most 200 characters, else `null`. Restores of one doc run o
 
 | Code | Meaning |
 |---|---|
-| `forbidden` | The requester may not update the doc (no `doc.update`, or a read-only connection). |
+| `forbidden` | The requester may not update the doc (`doc.update` denied, or a read-only connection). |
 | `doc_locked` | The doc is locked (also when it was locked while the restore ran). |
 | `not_found` | `versionId` is missing, not a string, unknown to Gaia for this token, or a version of another doc. |
 | `schema_version` | The version was written by a newer editor schema than the server's. An older one is migrated first. |
@@ -225,7 +237,7 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   `{"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "docId": "…", "requestId": "<Docassist id>", "token": "…"}`.
   The token is the agent user's own Gaia token, in the frame and never in the URL; it is never logged.
 - **Checks, in order.** With the agent's token: `GET user/me?include=aclPermissions` (valid token, else
-  `unauthenticated`; `doc.get`, else `forbidden`), `GET doc/<docId>` (readable, else `forbidden`; not locked,
+  `unauthenticated`; `doc.get` not denied, else `forbidden`), `GET doc/<docId>` (readable, else `forbidden`; not locked,
   else `doc_locked`), `GET docassist/<requestId>` (same doc, `agentUserId` = this agent user, not `done`,
   `failed` or `cancelled`, else `request_mismatch`). Then in the server: `protocolVersion` 1 and the Deltos
   `schemaVersion` (`protocol_version` / `schema_version`), a person with write access connected to the doc

@@ -4,7 +4,6 @@
  */
 
 const DOCUMENT_NAME = /^doc:([A-Za-z0-9-]{1,64})$/;
-const ALLOWED_VALUES = new Set([1, 2, '1', '2', true]);
 const TRUE_VALUES = new Set([true, 1, '1', 't', 'true']);
 
 /**
@@ -21,66 +20,57 @@ function parseDocumentName(documentName) {
 }
 
 /**
- * This function returns the ACL entities the user is allowed, from the
- * `aclPermissions` included in `GET /api/v1/user/me`. 1 means allowed,
- * 2 allowed for members (as in Prometheus' acl service).
+ * This function returns the id of the user in a `GET /api/v1/user/me` body.
  *
- * @method allowedEntities
- * @param {Object} me JSON:API body of `GET /api/v1/user/me?include=aclPermissions`
- * @returns {Set<String>}
+ * @method userIdOf
+ * @param {Object} me JSON:API body of `GET /api/v1/user/me`
+ * @returns {String|null} The user id, or null when the body names no user
  * @public
  */
-function allowedEntities(me) {
-	const included = Array.isArray(me?.included) ? me.included : [];
-	const allowed = new Set();
-	for (const item of included) {
-		const entity = item?.attributes?.entity;
-		if (typeof entity === 'string' && ALLOWED_VALUES.has(item.attributes.allowed)) {
-			allowed.add(entity);
-		}
-	}
-	return allowed;
+function userIdOf(me) {
+	const id = me?.data?.id;
+	return id === undefined || id === null ? null : String(id);
 }
 
 /**
- * This function decides whether the user may open the doc. Without a
- * `doc.get` permission the connection is refused.
+ * This function decides whether the user may open the doc. A `doc.get` row
+ * that denies refuses the connection; no row allows it.
  *
  * @method canOpen
- * @param {Set<String>} entities From allowedEntities()
+ * @param {{allows: Function}} permissions From permissionsOf() (permissions.js)
  * @returns {Boolean}
  * @public
  */
-function canOpen(entities) {
-	return entities.has('doc.get');
+function canOpen(permissions) {
+	return permissions.allows('doc.get');
 }
 
 /**
- * This function decides whether the user may change the doc: they need
- * `doc.update` and the doc must not be locked. Otherwise the connection is
- * read-only.
+ * This function decides whether the user may change the doc: `doc.update`
+ * must be allowed and the doc must not be locked. Otherwise the connection
+ * is read-only.
  *
  * @method canWrite
- * @param {Set<String>} entities From allowedEntities()
+ * @param {{allows: Function}} permissions From permissionsOf() (permissions.js)
  * @param {Object} doc JSON:API body of `GET /api/v1/doc/{id}`
  * @returns {Boolean}
  * @public
  */
-function canWrite(entities, doc) {
-	return mayUpdate(entities) && !isLocked(doc);
+function canWrite(permissions, doc) {
+	return mayUpdate(permissions) && !isLocked(doc);
 }
 
 /**
- * This function decides whether the user holds `doc.update`, ignoring the
- * doc's lock, so a refusal can tell forbidden from doc_locked.
+ * This function decides whether `doc.update` is allowed, ignoring the doc's
+ * lock, so a refusal can tell forbidden from doc_locked.
  *
  * @method mayUpdate
- * @param {Set<String>} entities From allowedEntities()
+ * @param {{allows: Function}} permissions From permissionsOf() (permissions.js)
  * @returns {Boolean}
  * @public
  */
-function mayUpdate(entities) {
-	return entities.has('doc.update');
+function mayUpdate(permissions) {
+	return permissions.allows('doc.update');
 }
 
 /**
@@ -107,4 +97,4 @@ function documentNameOf(docId) {
 	return `doc:${docId}`;
 }
 
-module.exports = { parseDocumentName, documentNameOf, allowedEntities, canOpen, canWrite, mayUpdate, isLocked };
+module.exports = { parseDocumentName, documentNameOf, userIdOf, canOpen, canWrite, mayUpdate, isLocked };

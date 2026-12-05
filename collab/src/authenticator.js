@@ -1,4 +1,5 @@
-const { parseDocumentName, allowedEntities, canOpen, canWrite, mayUpdate, isLocked } = require('./access');
+const { parseDocumentName, userIdOf, canOpen, canWrite, mayUpdate, isLocked } = require('./access');
+const { permissionsOf } = require('./permissions');
 
 const REFUSED_STATUSES = new Set([401, 403, 404]);
 
@@ -18,7 +19,7 @@ class AccessDenied extends Error {
 
 /**
  * This function returns the check run when a client opens `doc:<docId>`
- * with its Gaia OAuth access token: `GET /api/v1/user/me` (needs `doc.get`),
+ * with its Gaia OAuth access token: `GET /api/v1/user/me` (`doc.get` must not be denied),
  * then `GET /api/v1/doc/<id>` with the same token.
  *
  * @method createAuthenticator
@@ -68,9 +69,13 @@ function createAuthenticator({ gaia }) {
 			throw new AccessDenied('no token');
 		}
 		const me = await askGaia(() => gaia.getMe(token), 'token rejected');
-		const entities = allowedEntities(me);
-		if (!canOpen(entities)) {
-			throw new AccessDenied('no doc.get permission');
+		const userId = userIdOf(me);
+		if (userId === null) {
+			throw new AccessDenied('token rejected');
+		}
+		const permissions = permissionsOf(me);
+		if (!canOpen(permissions)) {
+			throw new AccessDenied('doc.get denied');
 		}
 		const doc = await askGaia(() => gaia.getDoc(token, docId), 'doc not readable');
 		const projectId = doc?.data?.attributes?.projectId;
@@ -78,11 +83,11 @@ function createAuthenticator({ gaia }) {
 			throw new AccessDenied('doc has no project');
 		}
 		return {
-			userId: String(me?.data?.id),
+			userId,
 			docId,
 			projectId: String(projectId),
-			canWrite: canWrite(entities, doc),
-			mayUpdate: mayUpdate(entities),
+			canWrite: canWrite(permissions, doc),
+			mayUpdate: mayUpdate(permissions),
 			locked: isLocked(doc)
 		};
 	};

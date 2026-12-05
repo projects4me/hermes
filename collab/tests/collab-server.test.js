@@ -161,14 +161,51 @@ test('two writers on doc:<id> converge', OPTIONS, async (t) => {
 	assert.equal(text(a), text(b));
 });
 
-test('unknown tokens, users without doc.get and unreadable docs cannot connect', OPTIONS, async (t) => {
+test('unknown tokens, users denied doc.get and unreadable docs cannot connect', OPTIONS, async (t) => {
 	const { gaia, server } = await setup(t);
-	gaia.addUser('no-get', { id: 'user-x', permissions: { 'doc.update': 1 } });
+	gaia.addUser('no-get', { id: 'user-x', permissions: { 'doc.get': 0, 'doc.update': 1 } });
 
 	await assert.rejects(connect(t, server, 'unknown'), /authentication failed/);
 	await assert.rejects(connect(t, server, 'no-get'), /authentication failed/);
 	await assert.rejects(connect(t, server, 'writer-a', 'doc:missing'), /authentication failed/);
 	await assert.rejects(connect(t, server, 'writer-a', 'project:1'), /authentication failed/);
+});
+
+test('a user with no doc permission rows connects and edits, as the permissive default allows', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t);
+	gaia.addUser('no-rows', { id: 'user-n', permissions: {} });
+	const plain = await connect(t, server, 'no-rows');
+	const writer = await connect(t, server, 'writer-a');
+
+	write(plain, 'from no rows');
+
+	await waitFor(() => text(writer).includes('from no rows'));
+	await waitFor(() => contentRow(gaia)?.state);
+});
+
+test('the access re-check follows the rows: none keeps editing, doc.update 0 turns read-only, doc.get 0 closes', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t);
+	gaia.addUser('no-rows', { id: 'user-n', permissions: {} });
+	gaia.addUser('no-rows-2', { id: 'user-m', permissions: {} });
+	gaia.addUser('no-rows-3', { id: 'user-o', permissions: {} });
+	const kept = await connect(t, server, 'no-rows');
+	const demoted = await connect(t, server, 'no-rows-2');
+	const removed = await connect(t, server, 'no-rows-3');
+	gaia.addUser('no-rows-2', { id: 'user-m', permissions: { 'doc.update': 0 } });
+	gaia.addUser('no-rows-3', { id: 'user-o', permissions: { 'doc.get': 0 } });
+
+	assert.equal((await notifyAccess(server, 'doc-1', 'access')).status, 202);
+	await waitFor(() => demoted.messages.length > 0 && removed.closes.length > 0, 1000);
+
+	assert.deepEqual(demoted.messages, [{ type: 'access', readOnly: true, reason: 'access' }]);
+	assert.deepEqual(removed.closes[0], { code: 4401, reason: 'access lost' });
+	await sleep(100);
+	assert.deepEqual(kept.messages, []);
+	assert.deepEqual(kept.closes, []);
+	write(demoted, 'from demoted');
+	write(kept, 'from kept');
+	await waitFor(() => text(demoted).includes('from kept'));
+	assert.doesNotMatch(text(kept), /from demoted/);
 });
 
 test('a reader sees changes but cannot change the document', OPTIONS, async (t) => {
@@ -719,6 +756,25 @@ test('version.name refuses a bad name, a reader and a locked doc', OPTIONS, asyn
 
 	request(lockedWriter, { type: 'version.name', name: 'nope' });
 	assert.deepEqual(await versionReply(lockedWriter), { type: 'version.failed', code: 'doc_locked' });
+	assert.equal(gaia.versions.size, 1);
+});
+
+test('version.name works for a user with no doc rows and is forbidden for one whose doc.update row denies', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, versionIdleMs: 60000 });
+	gaia.addUser('no-rows', { id: 'user-n', permissions: {} });
+	gaia.addUser('update-denied', { id: 'user-d', permissions: { 'doc.update': 0 } });
+	const plain = await connect(t, server, 'no-rows');
+	const denied = await connect(t, server, 'update-denied');
+	const lockedPlain = await connect(t, server, 'no-rows', 'doc:doc-locked');
+
+	request(plain, { type: 'version.name', name: 'Draft' });
+	assert.equal((await versionReply(plain)).type, 'version.named');
+
+	request(denied, { type: 'version.name', name: 'nope' });
+	assert.deepEqual(await versionReply(denied), { type: 'version.failed', code: 'forbidden' });
+
+	request(lockedPlain, { type: 'version.name', name: 'nope' });
+	assert.deepEqual(await versionReply(lockedPlain), { type: 'version.failed', code: 'doc_locked' });
 	assert.equal(gaia.versions.size, 1);
 });
 
