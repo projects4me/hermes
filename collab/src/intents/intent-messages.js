@@ -122,12 +122,13 @@ function changesFrame(seq, origin, { blocks, suggestions, notes }) {
 
 /**
  * @method suggestionFrame
- * @param {{id: String, state: String, by: String|null}} decision
+ * @param {{id: String, state: String, by: String|null, reason: String|undefined}} decision `state` is
+ *   `accepted`, `edited`, `rejected` or `expired`; `reason` only on the second frame of a rejection
  * @returns {String} JSON
  * @public
  */
-function suggestionFrame({ id, state, by }) {
-	return JSON.stringify({ type: 'suggestion', id, state, by });
+function suggestionFrame({ id, state, by, reason }) {
+	return JSON.stringify(reason === undefined ? { type: 'suggestion', id, state, by } : { type: 'suggestion', id, state, by, reason });
 }
 
 /**

@@ -102,6 +102,7 @@ after the other. Anything that is not JSON, not an object with a string `type`, 
 |---|---|
 | `{"type": "version.name", "name": "Draft 1"}` | `{"type": "version.named", "versionId": "<id>"}` or `{"type": "version.failed", "code": "<code>"}` |
 | `{"type": "restore", "versionId": "<id>", "ref": "<client-made id>"}` | `{"type": "restore.result", "ref": "…", "ok": true, "versionId": "<restore version id or null>"}` or `{"type": "restore.result", "ref": "…", "ok": false, "code": "<code>"}` |
+| `{"type": "decision.reason", "suggestionId": "s_…", "reason": "…"}` | None. Taken (trimmed, 1 to 500 characters) once, for a suggestion this connection rejected in the last 60 s: the agent gets a second `suggestion` frame with `reason` and Gaia's decision row gets it (`PATCH`, the person's token). Anything else is ignored; the reason text is never logged (`src/handlers/decision-reason.js`). |
 
 `version.name` takes a named version of the doc now, even if nothing changed, with the requester's token (so the
 requester is the author). `name` is trimmed and must be 1 to 200 characters. Failure codes:
@@ -295,7 +296,16 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   (`removed: true`). `stream.end` and `stream.cancel` free the stream's lease without `lease.ended`. A stream is
   removed by `stream.cancel`, its lease ending for any reason but `released` (a person rejecting the block ends it
   as `deleted`), and the session's end; a waiting update is then answered `not_found`, as is every later message
-  for the stream. Stream writes have the session's origin, so they are never read as decisions.
+  for the stream. Stream writes have the session's origin, so they are never read as a person's decision; a
+  stream the server removes is reported `expired` (below).
+- **Suggestion outcomes** (contract §1.7, §2.3, ADR D-034; `src/intents/decision-watcher.js`). After each Yjs
+  update the session's suggestion ids that left the doc are judged (`suggestion-decisions.js`): by a person's
+  connection `accepted` or `rejected`; by the session's own transactions `expired` (`by: null`); by a restore
+  `rejected` for the requester. A person's accept is held until that connection's next update, or 1 s: when that
+  update changes a block the accepted content is in (`implicit-accept.js`) it is `edited`. Each outcome goes to
+  the agent as `{"type": "suggestion", "id", "state", "by"}` and to Gaia (`decision-recorder.js`,
+  `POST /api/v1/docassistdecision` with the deciding person's token, a writer's for `expired` and restores); a
+  duplicate is ignored, a failure logged (ids and status) and not retried.
 - **`stop`** `{"type": "stop", "ref": "…", "reason": "done|cancelled|failed"}`: `ok`, then
   `lease.ended` (`stopped`) for each lease left, `{"type": "stopped", "reason": …}` and close `1000`; open streams
   are removed. Closing the socket without `stop` ends the session as

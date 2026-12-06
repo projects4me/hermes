@@ -31,7 +31,7 @@ class GaiaError extends Error {
  * @param {Object} options
  * @param {String} options.gaiaUrl Gaia origin without a trailing slash
  * @param {Number} [options.timeoutMs] Request timeout
- * @returns {Object} `{getMe, getDoc, findContent, createContent, updateContent, createVersionState, createVersion, getAssist, getVersion}`
+ * @returns {Object} `{getMe, getDoc, findContent, createContent, updateContent, createVersionState, createVersion, createDecision, addDecisionReason, getAssist, getVersion}`
  * @public
  */
 function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
@@ -221,6 +221,40 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 				data: { type: 'docversion', attributes }
 			});
 			return requireId(body, 'docversion create');
+		},
+
+		/**
+		 * This function records what became of one suggestion of a Docassist request (contract §2.3). Gaia
+		 * refuses a second row for the same request and suggestion with 422.
+		 *
+		 * @method createDecision
+		 * @param {String} token The deciding person's token, or a writer's for `expired`
+		 * @param {Object} attributes `docassistId`, `docId`, `projectId`, `suggestionId`, `outcome`
+		 * @returns {Promise<String>} Id of the new row
+		 * @public
+		 */
+		async createDecision(token, { docassistId, docId, projectId, suggestionId, outcome }) {
+			const body = await send('docassistdecision create', token, 'POST', '/api/v1/docassistdecision', {
+				data: { type: 'docassistdecision', attributes: { docassistId, docId, projectId, suggestionId, outcome } }
+			});
+			return requireId(body, 'docassistdecision create');
+		},
+
+		/**
+		 * This function adds the rejection reason to a recorded decision; Gaia allows it once, by the person who
+		 * decided.
+		 *
+		 * @method addDecisionReason
+		 * @param {String} token
+		 * @param {String} decisionId
+		 * @param {String} reason
+		 * @returns {Promise<void>}
+		 * @public
+		 */
+		async addDecisionReason(token, decisionId, reason) {
+			await send('docassistdecision update', token, 'PATCH', `/api/v1/docassistdecision/${encodeURIComponent(decisionId)}`, {
+				data: { type: 'docassistdecision', id: decisionId, attributes: { reason } }
+			});
 		},
 
 		/**

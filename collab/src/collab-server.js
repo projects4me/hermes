@@ -19,6 +19,10 @@ const { SchemaGate } = require('./schema-gate');
 const { StatelessRouter } = require('./stateless-router');
 const { createNameVersionHandler } = require('./handlers/name-version');
 const { createRestoreHandler } = require('./handlers/restore');
+const { createDecisionReasonHandler } = require('./handlers/decision-reason');
+const { DecisionRecorder } = require('./intents/decision-recorder');
+const { DecisionReporter } = require('./intents/decision-reporter');
+const { RecentRejections } = require('./intents/recent-rejections');
 const { RESTORE_ORIGIN } = require('./fragment-restore');
 const { CLOSE_EVENTS, schemaMessage } = require('./client-messages');
 const { createRoutes } = require('./http/routes');
@@ -121,6 +125,11 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 		logger
 	});
 	const tokenOf = (connection) => connection.context?.token;
+	// Outcomes of agents' suggestions (contract §2.3): to the agent session, to Gaia, and a person's reason.
+	const decisions = new DecisionReporter({
+		recorder: new DecisionRecorder({ gaia, targets: store, logger }),
+		rejections: new RecentRejections()
+	});
 
 	const stateless = new StatelessRouter({
 		logger,
@@ -139,7 +148,8 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 				docIdOf: (documentName) => store.versionTarget(documentName)?.docId,
 				tokenOf,
 				logger
-			})
+			}),
+			'decision.reason': createDecisionReasonHandler({ decisions, logger })
 		}
 	});
 
@@ -172,6 +182,7 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 			'stream.end': createStreamEndHandler(),
 			'stream.cancel': createStreamCancelHandler()
 		})),
+		decisions,
 		createWork: ({ record, document, send }) => new SessionWork({ record, document, leases, limits: agent, send, logger }),
 		view: buildDocView,
 		limits: readyLimits(agent),

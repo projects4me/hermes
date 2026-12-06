@@ -12,6 +12,7 @@ const {
 
 const { ChangeFeed } = require('./change-feed');
 const { DecisionWatcher } = require('./decision-watcher');
+const { SEND_ONLY } = require('./decision-reporter');
 const { MessageLimiter } = require('./message-limiter');
 
 const MAX_REF_LENGTH = 100;
@@ -37,10 +38,12 @@ class IntentSession {
 	 * @param {Function} options.createWork function({record, document, send}) → the session's leases and streams
 	 *   (session-work)
 	 * @param {Function} options.onEnd function(record, reason), once, when an opened session ends
+	 * @param {Object} [options.decisions] DecisionReporter: where the session's suggestion outcomes go (§2.3);
+	 *   by default only to the agent
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, now = Date.now, logger = console }) {
-		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, logger });
+	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, decisions = SEND_ONLY, now = Date.now, logger = console }) {
+		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, decisions, logger });
 		this.limiter = new MessageLimiter({ perSecond: messagesPerSecond, now });
 		this.credentials = null;
 		this.state = STATES.hello;
@@ -259,6 +262,8 @@ class IntentSession {
 	 */
 	startFeed(view) {
 		const send = (frame) => this.send(frame);
+		const record = this.record;
+		const report = (decision) => this.decisions.report({ record, send, decision });
 		this.watchers = [
 			new ChangeFeed({
 				document: this.document,
@@ -271,7 +276,7 @@ class IntentSession {
 				bufferBytes: this.feed.bufferBytes,
 				logger: this.logger
 			}),
-			new DecisionWatcher({ document: this.document, record: this.record, send, logger: this.logger })
+			new DecisionWatcher({ document: this.document, record, report, logger: this.logger })
 		];
 		this.watchers[0].start(view);
 		this.watchers[1].start();
@@ -370,10 +375,25 @@ class IntentSession {
 	 * @private
 	 */
 	end(reason, closeEvent = CLOSE_EVENTS.stopped) {
-		this.work?.end();
+		this.endWork();
 		this.send(stoppedFrame(reason));
 		this.close(closeEvent);
 		this.finish(reason);
+	}
+
+	/**
+	 * This function ends the session's leases and streams, then stops its
+	 * watchers: the decision watcher sees the streams removed (`expired`) and
+	 * reports the accepts it still holds, before any `stopped`.
+	 *
+	 * @method endWork
+	 * @private
+	 */
+	endWork() {
+		this.work?.end();
+		this.work = null;
+		this.watchers.forEach((watcher) => watcher.stop());
+		this.watchers = [];
 	}
 
 	/**
@@ -458,9 +478,7 @@ class IntentSession {
 			return;
 		}
 		const record = this.record;
-		this.watchers.forEach((watcher) => watcher.stop());
-		this.watchers = [];
-		this.work?.end();
+		this.endWork();
 		this.work = null;
 		this.record = null;
 		this.document = null;

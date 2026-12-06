@@ -161,13 +161,23 @@ function suggestedDoc() {
 	);
 }
 
+/** A watcher whose reports are kept as `suggestion` frames (`frames`) and as given (`decisions`). */
 function watcherOf(ydoc) {
+	const clock = fakeClock();
 	const frames = [];
+	const decisions = [];
 	const watcher = new DecisionWatcher({
-		document: ydoc, record: { id: SESSION, requestId: 'req-1', actedFor: 'user-a' }, send: (frame) => frames.push(JSON.parse(frame))
+		document: ydoc,
+		record: { id: SESSION, requestId: 'req-1', actedFor: 'user-a' },
+		report: (decision) => {
+			decisions.push(decision);
+			frames.push({ type: 'suggestion', id: decision.id, state: decision.state, by: decision.by });
+		},
+		editWindowMs: 1000,
+		timers: clock.timers
 	});
 	watcher.start();
-	return { frames, watcher };
+	return { clock, frames, decisions, watcher };
 }
 
 /** Applies what the editor does for an accept or reject of the replace `s1`, as one transaction. */
@@ -185,10 +195,45 @@ function decideReplace(ydoc, accept, origin) {
 	}, origin);
 }
 
-test('a person accepting a replace is detected: the insert stays, the delete goes', () => {
+test('a person accepting a replace is detected: the insert stays, the delete goes; reported once the edit window passes', () => {
 	const ydoc = suggestedDoc();
-	const { frames } = watcherOf(ydoc);
+	const { clock, frames } = watcherOf(ydoc);
 	decideReplace(ydoc, true, personOrigin('user-b'));
+	assert.deepEqual(frames, []);
+	clock.tick(1000);
+	assert.deepEqual(frames, [{ type: 'suggestion', id: 's1', state: 'accepted', by: 'user-b' }]);
+});
+
+test('an implicit accept (the same connection edits the accepted text next) is edited, with the person\'s token', () => {
+	const ydoc = suggestedDoc();
+	const { frames, decisions } = watcherOf(ydoc);
+	const editor = { context: { userId: 'user-b', token: 'tok-b' } };
+	decideReplace(ydoc, true, editor);
+	insertText(ydoc, 0, 8, '!', editor);
+	assert.deepEqual(frames, [{ type: 'suggestion', id: 's1', state: 'edited', by: 'user-b' }]);
+	assert.equal(decisions[0].token, 'tok-b');
+	assert.equal(decisions[0].connection, editor);
+});
+
+test('an accept stays accepted when the connection\'s next update is elsewhere; other connections do not settle it', () => {
+	const ydoc = ydocWith(
+		paragraph('p00000000001', 'Keep ', text('new', insertMark('s1')), ' end'),
+		paragraph('p00000000009', 'other')
+	);
+	const { frames } = watcherOf(ydoc);
+	const editor = { context: { userId: 'user-b', token: 'tok-b' } };
+	ydoc.transact(() => ydoc.getXmlFragment(EDITOR_FIELD).get(0).get(0).format(5, 3, { suggestionInsert: null }), editor);
+	insertText(ydoc, 0, 0, 'x', personOrigin('user-c'));
+	assert.deepEqual(frames, []);
+	insertText(ydoc, 1, 0, 'y', editor);
+	assert.deepEqual(frames, [{ type: 'suggestion', id: 's1', state: 'accepted', by: 'user-b' }]);
+});
+
+test('stopping the watcher reports a held accept as accepted', () => {
+	const ydoc = suggestedDoc();
+	const { frames, watcher } = watcherOf(ydoc);
+	decideReplace(ydoc, true, personOrigin('user-b'));
+	watcher.stop();
 	assert.deepEqual(frames, [{ type: 'suggestion', id: 's1', state: 'accepted', by: 'user-b' }]);
 });
 
@@ -226,13 +271,20 @@ test('proposed blocks: an unwrapped insert is accepted, a removed one rejected; 
 	const second = watcherOf(other);
 	resolveBlock(other, 2, false, personOrigin('user-b'));
 	resolveBlock(other, 1, true, personOrigin('user-b'));
+	second.clock.tick(1000);
 	assert.deepEqual(second.frames.map(({ id, state }) => [id, state]), [['s3', 'accepted'], ['s2', 'accepted']]);
 });
 
-test('removals by a session of the server, and other requests\' suggestions, are not decisions; a restore rejects for the requester', () => {
+test('removals by the session itself expire, with no token; another session decides nothing; a restore rejects for the requester', () => {
+	const removed = suggestedDoc();
+	const own = watcherOf(removed);
+	resolveBlock(removed, 1, false, `agent:${SESSION}`);
+	assert.deepEqual(own.frames, [{ type: 'suggestion', id: 's2', state: 'expired', by: null }]);
+	assert.equal(own.decisions[0].token, null);
+
 	const ydoc = suggestedDoc();
 	const { frames } = watcherOf(ydoc);
-	resolveBlock(ydoc, 2, false, `agent:${SESSION}`);
+	resolveBlock(ydoc, 2, false, 'agent:other-session');
 	assert.deepEqual(frames, []);
 
 	ydoc.transact(() => ydoc.getXmlFragment(EDITOR_FIELD).delete(0, 2), 'restore');
