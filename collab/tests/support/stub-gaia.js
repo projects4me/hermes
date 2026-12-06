@@ -18,6 +18,7 @@ function createStubGaia() {
 	const versionStates = new Map();
 	const versions = new Map();
 	const assists = new Map();
+	const decisions = new Map();
 	let nextVersionStateId = 1;
 	let nextVersionId = 1;
 	let failCreates = 0;
@@ -165,6 +166,27 @@ function createStubGaia() {
 			versions.set(row.id, row);
 			return reply(201, { data: versionResource(row) });
 		}
+		if (method === 'POST' && url.pathname === '/api/v1/docassistdecision') {
+			const attributes = body.data.attributes;
+			if ([...decisions.values()].some((row) => row.attributes.docassistId === attributes.docassistId && row.attributes.suggestionId === attributes.suggestionId)) {
+				return reply(422, { errors: [{ status: '422' }] });
+			}
+			const row = { id: `decision-${decisions.size + 1}`, createdBy: token, attributes: { reason: null, ...attributes } };
+			decisions.set(row.id, row);
+			return reply(201, { data: { type: 'docassistdecision', id: row.id, attributes: { ...row.attributes } } });
+		}
+		const decisionMatch = /^\/api\/v1\/docassistdecision\/([^/]+)$/.exec(url.pathname);
+		if (decisionMatch && method === 'PATCH') {
+			const row = decisions.get(decisionMatch[1]);
+			if (!row) {
+				return reply(404, { errors: [{ status: '404' }] });
+			}
+			if (row.createdBy !== token || row.attributes.outcome !== 'rejected' || row.attributes.reason !== null) {
+				return reply(422, { errors: [{ status: '422' }] });
+			}
+			row.attributes.reason = body.data.attributes.reason;
+			return reply(200, { data: { type: 'docassistdecision', id: row.id, attributes: { ...row.attributes } } });
+		}
 		const contentMatch = /^\/api\/v1\/doccontent\/([^/]+)$/.exec(url.pathname);
 		if (contentMatch && method === 'PATCH') {
 			const row = contents.get(contentMatch[1]);
@@ -243,6 +265,10 @@ function createStubGaia() {
 		},
 		writes() {
 			return requests.filter((request) => request.path.startsWith('/api/v1/doccontent') && request.method !== 'GET');
+		},
+		/** Recorded suggestion decisions: `{id, createdBy (token), attributes}`. */
+		decisions() {
+			return [...decisions.values()].map((row) => ({ ...row, attributes: { ...row.attributes } }));
 		}
 	};
 }

@@ -142,3 +142,14 @@ test('errors never carry the token or the state', async () => {
 	stub.failNextCreates(1);
 	await assert.rejects(makeState('d1', 'SECRETSTATE'), (e) => !e.message.includes('tok') && !e.message.includes('SECRETSTATE'));
 });
+
+test('records a suggestion decision once and adds a rejection reason by the person who decided', async () => {
+	stub.addUser('tok-2', { id: 'u2', permissions: WRITER });
+	const attributes = { docassistId: 'req-1', docId: 'd1', projectId: 'project-1', suggestionId: 's_1', outcome: 'rejected' };
+	const id = await client.createDecision('tok', attributes);
+	assert.equal(stub.requests.at(-1).body.data.type, 'docassistdecision');
+	await assert.rejects(client.createDecision('tok', attributes), (e) => e instanceof GaiaError && e.status === 422);
+	await assert.rejects(client.addDecisionReason('tok-2', id, 'Too long'), (e) => e.status === 422);
+	await client.addDecisionReason('tok', id, 'Too long');
+	assert.equal(stub.decisions().find((row) => row.id === id).attributes.reason, 'Too long');
+});

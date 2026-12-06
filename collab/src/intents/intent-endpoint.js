@@ -52,11 +52,12 @@ class IntentEndpoint {
 	 * @param {Function} options.checkAccess async function({token, docId, requestId}), rejects with the IntentError of
 	 *   §1.2 steps 1 to 3 (createHelloCheck)
 	 * @param {Function} options.createWork function({record, document, send}) → a session's leases and streams
+	 * @param {Object} [options.decisions] DecisionReporter of the sessions' suggestion outcomes
 	 * @param {Number} [options.helloTimeoutMs]
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
-		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, helloTimeoutMs, logger });
+	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
+		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs, logger });
 		this.sessions = new Set();
 		this.webSocketServer = null;
 	}
@@ -100,6 +101,7 @@ class IntentEndpoint {
 			messagesPerSecond: this.messagesPerSecond,
 			helloTimeoutMs: this.helloTimeoutMs,
 			createWork: this.createWork,
+			decisions: this.decisions,
 			logger: this.logger,
 			onEnd: (record) => this.registry.release(record)
 		});

@@ -407,7 +407,7 @@ test('propose and note write to the doc people edit, answered with their ids, an
 });
 
 test('a stream writes into the doc people edit, coalesces fast updates, and stop removes it and ends its lease', async (t) => {
-	const { server } = await setup(t, { agentLimits: { streamApplyMs: 200 } });
+	const { server, gaia } = await setup(t, { agentLimits: { streamApplyMs: 200 } });
 	const writer = await person(t, server, 'writer-a');
 	writeBlock(writer, 'Contacts are kept', 'block0000001');
 	await waitFor(() => server.documents.get('doc:doc-1')?.getXmlFragment('default').length === 1);
@@ -430,9 +430,18 @@ test('a stream writes into the doc people edit, coalesces fast updates, and stop
 	session.send({ type: 'stop', ref: 'x1', reason: 'done' });
 	await session.closed;
 	const tail = session.frames.slice(session.frames.findIndex((frame) => frame.ref === 'x1'));
-	assert.deepEqual(tail.map((frame) => frame.type), ['ok', 'lease.ended', 'stopped']);
+	assert.deepEqual(tail.map((frame) => frame.type), ['ok', 'lease.ended', 'suggestion', 'stopped']);
 	assert.deepEqual(tail[1], { type: 'lease.ended', leaseId: started.leaseId, reason: 'stopped' });
+	assert.deepEqual(tail[2], { type: 'suggestion', id: started.suggestionIds[0], state: 'expired', by: null });
 	await waitFor(() => writer.document.getXmlFragment('default').length === 1);
+	await waitFor(() => gaia.decisions().length === 1);
+	assert.deepEqual(gaia.decisions()[0], {
+		id: 'decision-1',
+		createdBy: 'writer-a',
+		attributes: {
+			reason: null, docassistId: 'req-1', docId: 'doc-1', projectId: 'project-1', suggestionId: started.suggestionIds[0], outcome: 'expired'
+		}
+	});
 });
 
 function notifyAccess(server, docId, reason) {

@@ -191,8 +191,9 @@ on, each with the hash it read.
   `streaming: false`. A stream ended with empty content, or that never got any, is removed. `ok` carries
   `removed` (boolean). `stream.end` and `stream.cancel` end the stream's lease without a `lease.ended`.
 - `stream.cancel` removes the proposed block. So does the end of the session, the lease ending (§1.6) or the
-  person rejecting it: the agent then gets `suggestion` with `state: "rejected"` (or `lease.ended`) and must stop
-  writing; further updates are `not_found`.
+  person rejecting it: the agent then gets `suggestion` with `state: "rejected"` when a person rejected it, or
+  `state: "expired"` when the server removed it (with `lease.ended` when its lease ended), and must stop writing;
+  further updates are `not_found`.
 - At most 2 streams are open per session (`too_many_pending`).
 
 #### `note` — a review note on a block
@@ -284,14 +285,17 @@ pending" check).
 - **Backpressure.** When more than `COLLAB_FEED_BUFFER_BYTES` (1 MB) of feed is waiting to be sent to a session
   (a slow agent), the server drops the queued `changes` and sends a fresh `snapshot` with the next `seq`.
 
-**`suggestion`**, when a person decides one of this session's suggestions (§2.3):
+**`suggestion`**, when one of this session's suggestions leaves the doc (§2.3):
 
 ```json
-{"type": "suggestion", "id": "s_…", "state": "accepted|rejected", "by": "<user id>"}
+{"type": "suggestion", "id": "s_…", "state": "accepted|edited|rejected", "by": "<user id>"}
+{"type": "suggestion", "id": "s_…", "state": "expired", "by": null}
 {"type": "suggestion", "id": "s_…", "state": "rejected", "by": "<user id>", "reason": "Too long, keep it to one line"}
 ```
 
-The decision is detected from the doc (§2.3). The second form follows the first when the person gives a rejection
+The outcome is detected from the doc (§2.3): `accepted`, `edited` (accepted by editing it) or `rejected` by a
+person, `expired` when the server removed it itself. An `accepted` or `edited` arrives up to a second after the
+accept, once the server has seen whether an edit followed. The second form follows the first when the person gives a rejection
 reason (`decision.reason`, §2.3) within a minute: the same id and state, with `reason` added. An agent treats it as
 adding the reason to a decision it already has, not as a second decision.
 
@@ -436,8 +440,12 @@ transaction:
 - **Implicit accept.** When a person edits the content of a finished (`streaming: false`) insert suggestion (text
   marked `suggestionInsert`, or a proposed block of op `insert`), the editor first accepts the whole suggestion id
   (every mark and node with that `id`, so the delete half of a replace goes too) in a transaction of its own, then
-  applies the edit in the next one. The decision is recorded as `accepted` even though the content kept differs
-  from what the agent wrote. Text marked `suggestionDelete`, proposed blocks of op `delete` and streaming blocks
+  applies the edit in the next one. The outcome is `edited`, not `accepted`: the content kept differs from what
+  the agent wrote. The server holds each accept by a person until that connection's next update, or 1 second:
+  when that update changes a top-level block the accepted content is in (the block of its text, or a child of its
+  unwrapped proposed block), the outcome is `edited`, otherwise `accepted`; other connections' updates in between
+  do not count. An explicit accept that the same person follows within the second by typing in that block reads
+  as `edited` too. Text marked `suggestionDelete`, proposed blocks of op `delete` and streaming blocks
   cannot be edited.
 - **How the server learns the decision.** The editor sends no decision message: the server detects it from the
   Y.Doc. After applying each Yjs update from a person's connection, it looks at every suggestion id that was in
@@ -452,15 +460,32 @@ transaction:
   removed, as in the Accept column above; otherwise it is `rejected`. That covers a person deleting the text around
   a suggestion, too. The editor commits each accept or reject (and the implicit accept) as its own transaction, so
   the server judges it in an update of its own. An id that leaves through a restore (§3.2) is `rejected`, by the
-  requester. Ids removed by the server itself (`stream.cancel`, session end, lease end, §1.5–1.6) are not
-  decisions. For each decision, the server sends `suggestion` to the owning agent session (§1.7), if it is still
-  connected, and records the decision for the request (`Docassist`).
+  requester. Ids removed by the server itself in the session's own transactions (`stream.cancel`, `stream.end`
+  with no content, a stream's lease ending, `stop`, the session ending, §1.5–1.6) are `expired`, by no one
+  (`by: null`); a person's reject, Clio's Stop included, stays `rejected`.
+- **Outcomes.**
+
+  | Outcome | When | `by` | Recorded with the token of |
+  |---|---|---|---|
+  | `accepted` | A person's accept, not followed by their edit of it | The person | The person |
+  | `edited` | A person's implicit accept (they edited it) | The person | The person |
+  | `rejected` | A person's reject (or Stop, or deleting it) | The person | The person |
+  | `rejected` | A restore removed it (§3.2) | The requester | A writer |
+  | `expired` | The server removed it | null | A writer |
+
+- **Recording.** For each outcome the server sends `suggestion` to the owning agent session (§1.7), if it is still
+  connected, and records it in Gaia: `POST /api/v1/docassistdecision`
+  `{docassistId: requestId, docId, projectId, suggestionId, outcome}` with the token in the table (Gaia Docs
+  D-003; "a writer" is a writer of the doc, connected ones first). Gaia keeps one row per request and suggestion:
+  a duplicate (422) is ignored. Any other failure (Gaia down, a refused token) is logged with the ids and the
+  status only, never the reason text, and not retried; the doc is never affected.
 - **Rejection reason.** A person may say why they rejected a suggestion, so the agent can learn from it. The editor
   sends, after the reject, the stateless message `{"type": "decision.reason", "suggestionId": "s_…", "reason": "…"}`
   on the same connection. `reason` is trimmed and must be 1 to 500 characters. The server takes it only for a
   suggestion whose rejection it detected from an update of this connection in the last 60 seconds, and only the
   first one for that suggestion. It then sends the owning agent session a second `suggestion` message for the
-  id, the same `state` and `by` plus `reason`, and adds `reason` to the decision recorded for the request. It
+  id, the same `state` and `by` plus `reason`, and adds `reason` to the decision recorded for the request
+  (`PATCH /api/v1/docassistdecision/<id>` `{reason}`, with the same person's token). It
   never changes the doc. Anything else (not JSON, a missing or invalid field, an unknown, accepted or someone
   else's suggestion, a late or repeated reason) is ignored, with no reply. The server never logs the reason
   text.
@@ -545,11 +570,12 @@ Agent sessions see the restore in `changes` (`origin` `restore`); their leases o
 
 - **Gaia**: a `Docassist` an agent token can read, with `docId`, the agent user, `requestedBy` and an open/closed
   state (D-008); the `Docversion` resource with the fields of §3.1 and `docversion.get` / `create` for writers
-  (D-006); a way to record suggestion decisions on the request, with the optional rejection reason (≤ 500
-  characters; the server reports them, §2.3).
+  (D-006). Suggestion outcomes are recorded in `Docassistdecision` (built, agaia-5412; §2.3 "Recording").
 - **Ares (Clio)**: render its markdown output to ProseMirror JSON for `content`; keep the gate's duplicate and
-  pending checks against `snapshot.suggestions`.
+  pending checks against `snapshot.suggestions`; accept the `edited` and `expired` states of `suggestion` (§1.7).
 - **Prometheus**: the schema package, the `proposedBlock` node view with accept and reject (each its
-  own transaction, and the implicit accept on edit), the `decision.reason`, `version.name` and `restore` messages, and read-only on a schema mismatch.
+  own transaction, and the implicit accept on edit: the accept and the edit must be two updates, sent in that
+  order, for the server to tell `edited` from `accepted`), the `decision.reason`, `version.name` and `restore`
+  messages, and read-only on a schema mismatch.
 - **Collab server**: an agent working on a doc with no person connected (`no_writer`) needs a writer token of
   its own and is out of scope until Gaia decides one.
