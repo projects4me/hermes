@@ -8,9 +8,8 @@
  */
 const { CLOSE_EVENTS, IntentError, errorFrame, watchingFrame, activityFrame, stoppedFrame } = require('./intent-messages');
 const { MessageLimiter } = require('./message-limiter');
+const { PROACTIVE_MODES } = require('./ai-mode');
 
-/** The AI modes in which Clio may act unprompted (Gaia Docs D-013). */
-const PROACTIVE_MODES = new Set(['mine', 'everywhere']);
 const MAX_REF_LENGTH = 100;
 
 /**

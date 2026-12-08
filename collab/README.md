@@ -245,6 +245,12 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   `schemaVersion` (`protocol_version` / `schema_version`), a person with write access connected to the doc
   (`no_writer`), and fewer than `COLLAB_AGENT_SESSIONS_PER_DOC` sessions on the doc and none for the request
   (`too_many_sessions`).
+- **Observe sessions** (contract §1.12, D-036): a `hello` with `observe: true` and no `requestId` skips the
+  Docassist check, needs the doc's `aiMode` to be `mine` or `everywhere` (`ai_mode`), the doc loaded and no other
+  observe session of the agent user on the doc; it takes no checkpoint, does not count toward
+  `COLLAB_AGENT_SESSIONS_PER_DOC`, gets `ready` with `observe: true` and the feed only, and every message but
+  `stop` is refused `read_only`. It ends with `stopped` `ai_mode` when a re-check (on an access change or every
+  5 minutes) reads another mode.
 - **Refusals** are an `error` frame without `ref`, then a close: `4400` bad message, `4401` authentication,
   `4403` access, `request_mismatch`, `doc_locked` and `no_writer`, `4409` versions, `4429` session limits, `4503`
   `checkpoint_failed`, `1011` Gaia unreachable (`internal`).

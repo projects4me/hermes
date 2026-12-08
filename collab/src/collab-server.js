@@ -29,11 +29,12 @@ const { createRoutes } = require('./http/routes');
 const { isOriginAllowed, refuseUpgrade } = require('./origin-policy');
 const { documentNameOf } = require('./access');
 const { DEFAULT_AGENT_LIMITS, DEFAULT_HELLO_TIMEOUT_MS, readyLimits } = require('./intents/agent-limits');
-const { createHelloCheck } = require('./intents/hello-check');
+const { createHelloCheck, createObserveCheck } = require('./intents/hello-check');
 const { SessionRegistry } = require('./intents/session-registry');
 const { SessionOpener } = require('./intents/session-opener');
 const { IntentEndpoint, isIntentsRequest } = require('./intents/intent-endpoint');
 const { createStopHandler } = require('./intents/handlers/stop');
+const { createReadOnlyHandlers } = require('./intents/handlers/read-only');
 const { createProposeHandler } = require('./intents/handlers/propose');
 const { createNoteHandler } = require('./intents/handlers/note');
 const { createLeaseHandler, createLeaseReleaseHandler } = require('./intents/handlers/lease');
@@ -162,6 +163,20 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 	const leases = new LeaseBook();
 	const writes = { view: buildDocView, hasConnectedWriter, leases, limits: agent };
 	const checkHello = createHelloCheck({ gaia });
+	// Observe sessions (contract §1.12): the feed without a request, on docs in a proactive AI mode.
+	const checkObserve = createObserveCheck({ gaia });
+	const checkAccess = (credentials) => (credentials.observe ? checkObserve(credentials) : checkHello(credentials));
+	const agentHandlers = new Map(Object.entries({
+		stop: createStopHandler(),
+		propose: createProposeHandler(writes),
+		note: createNoteHandler(writes),
+		lease: createLeaseHandler(writes),
+		'lease.release': createLeaseReleaseHandler(),
+		'stream.start': createStreamStartHandler(writes),
+		'stream.update': createStreamUpdateHandler(),
+		'stream.end': createStreamEndHandler(),
+		'stream.cancel': createStreamCancelHandler()
+	}));
 	// Watches on /intents (contract §1.11): activity of the loaded docs in a proactive AI mode, no writes.
 	const watchAccess = createWatchAccess({ gaia });
 	const watches = new WatchHub({
@@ -183,10 +198,11 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 	});
 	const intents = new IntentEndpoint({
 		onWatch: (socket, message) => watchOpener.open(socket, message),
-		checkAccess: checkHello,
+		checkAccess,
 		messagesPerSecond: agent.messagesPerSecond,
 		opener: new SessionOpener({
 			checkHello,
+			checkObserve,
 			registry: agentSessions,
 			findDocument,
 			hasConnectedWriter,
@@ -194,17 +210,8 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 			logger
 		}),
 		registry: agentSessions,
-		handlers: new Map(Object.entries({
-			stop: createStopHandler(),
-			propose: createProposeHandler(writes),
-			note: createNoteHandler(writes),
-			lease: createLeaseHandler(writes),
-			'lease.release': createLeaseReleaseHandler(),
-			'stream.start': createStreamStartHandler(writes),
-			'stream.update': createStreamUpdateHandler(),
-			'stream.end': createStreamEndHandler(),
-			'stream.cancel': createStreamCancelHandler()
-		})),
+		handlers: agentHandlers,
+		observeHandlers: createReadOnlyHandlers(agentHandlers),
 		decisions,
 		createWork: ({ record, document, send }) => new SessionWork({ record, document, leases, limits: agent, send, logger }),
 		view: buildDocView,
