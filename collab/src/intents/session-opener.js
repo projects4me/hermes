@@ -1,7 +1,8 @@
 /**
  * Opens an agent session on a doc (contract §1.2): the Gaia checks, the
  * versions, a connected writer, a session slot and the checkpoint version
- * taken before `ready` (§3.1).
+ * taken before `ready` (§3.1). An observe session (§1.12) needs only the Gaia
+ * checks of its own, the versions, the doc loaded and an observe slot.
  */
 const { documentNameOf } = require('../access');
 const { IntentError, checkVersions } = require('./intent-messages');
@@ -14,15 +15,18 @@ class SessionOpener {
 	/**
 	 * @param {Object} options
 	 * @param {Function} options.checkHello From createHelloCheck
+	 * @param {Function} [options.checkObserve] From createObserveCheck; without it an observe hello is refused
+	 *   (`bad_message`)
 	 * @param {Object} options.registry SessionRegistry
 	 * @param {Function} options.findDocument function(documentName) → the loaded Y.Doc, or undefined
 	 * @param {Function} options.hasConnectedWriter function(documentName) → Boolean
 	 * @param {Object} options.versions VersionStore, for `checkpoint`
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ checkHello, registry, findDocument, hasConnectedWriter, versions, logger = console }) {
+	constructor({ checkHello, checkObserve = null, registry, findDocument, hasConnectedWriter, versions, logger = console }) {
 		this.logger = logger;
 		this.checkHello = checkHello;
+		this.checkObserve = checkObserve;
 		this.registry = registry;
 		this.findDocument = findDocument;
 		this.hasConnectedWriter = hasConnectedWriter;
@@ -40,6 +44,9 @@ class SessionOpener {
 	 * @public
 	 */
 	async open(hello) {
+		if (hello.observe) {
+			return this.openObserver(hello);
+		}
 		const identity = await this.checkHello(hello);
 		checkVersions(hello);
 		const documentName = documentNameOf(identity.docId);
@@ -69,6 +76,35 @@ class SessionOpener {
 			this.registry.release(record);
 			throw error;
 		}
+	}
+
+	/**
+	 * This function opens an observe session (§1.12): no request, no writer
+	 * needed and no checkpoint, so `checkpointVersionId` is null. The doc must
+	 * be loaded: a person has it open.
+	 *
+	 * @method openObserver
+	 * @param {Object} hello From parseHello, with `observe`
+	 * @returns {Promise<{record: Object, document: Y.Doc, checkpointVersionId: null}>}
+	 * @throws {IntentError} The refusal of the first check that fails
+	 * @private
+	 */
+	async openObserver(hello) {
+		if (this.checkObserve === null) {
+			throw new IntentError('bad_message', 'Observe sessions are not served');
+		}
+		const identity = await this.checkObserve(hello);
+		checkVersions(hello);
+		const documentName = documentNameOf(identity.docId);
+		const document = this.findDocument(documentName);
+		if (!document) {
+			throw new IntentError('no_writer', 'No person has the doc open');
+		}
+		const record = this.registry.reserveObserver({ documentName, userId: identity.userId });
+		if (!record) {
+			throw new IntentError('too_many_sessions', 'This agent already observes the doc');
+		}
+		return { record, document, checkpointVersionId: null };
 	}
 
 	/**

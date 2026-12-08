@@ -4,10 +4,9 @@
  * Docs D-013). Gaia decides; this module only reads its answers.
  */
 const { IntentError } = require('./intent-messages');
+const { aiModeOf } = require('./ai-mode');
 
 const REFUSED_STATUSES = new Set([401, 403, 404]);
-/** Gaia's default mode, also for a doc read without one (Gaia Docs D-013, D-014). */
-const DEFAULT_AI_MODE = 'asked';
 
 /**
  * @method createWatchAccess
@@ -63,10 +62,9 @@ function createWatchAccess({ gaia }) {
 			if (attributes.projectId === undefined || attributes.projectId === null) {
 				return null;
 			}
-			const aiMode = typeof attributes.aiMode === 'string' && attributes.aiMode !== '' ? attributes.aiMode : DEFAULT_AI_MODE;
-			return { projectId: String(attributes.projectId), aiMode };
+			return { projectId: String(attributes.projectId), aiMode: aiModeOf(doc) };
 		}
 	};
 }
 
-module.exports = { createWatchAccess, DEFAULT_AI_MODE };
+module.exports = { createWatchAccess };

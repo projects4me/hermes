@@ -15,8 +15,12 @@ const STOP_REASONS = Object.freeze({
 	unauthenticated: 'access_lost',
 	forbidden: 'access_lost',
 	doc_locked: 'locked',
-	request_mismatch: 'request_closed'
+	request_mismatch: 'request_closed',
+	ai_mode: 'ai_mode'
 });
+
+/** Time between two re-checks of the observe sessions (§1.12), for the mode changes Gaia does not report. */
+const DEFAULT_OBSERVE_REFRESH_MS = 300000;
 
 /**
  * This function tells whether an upgrade request is for `/intents`.
@@ -44,24 +48,28 @@ class IntentEndpoint {
 	 * @param {Object} options.opener SessionOpener
 	 * @param {Object} options.registry SessionRegistry, released when a session ends
 	 * @param {Map<String, Function>} options.handlers Message type → handler
+	 * @param {Map<String, Function>} [options.observeHandlers] Message type → handler of observe sessions (§1.12)
 	 * @param {Function} options.view function(Y.Doc) → the doc view of a `snapshot`
 	 * @param {Object} options.limits The `limits` of `ready`
 	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed COLLAB_FEED_INTERVAL_MS, COLLAB_FEED_BUFFER_BYTES
 	 * @param {Number} options.maxFrameBytes
 	 * @param {Number} options.messagesPerSecond
-	 * @param {Function} options.checkAccess async function({token, docId, requestId}), rejects with the IntentError of
-	 *   §1.2 steps 1 to 3 (createHelloCheck)
+	 * @param {Function} options.checkAccess async function({token, docId, requestId, observe}), rejects with the
+	 *   IntentError of §1.2 steps 1 to 3 (createHelloCheck), or of §1.12 for an observe session (createObserveCheck)
 	 * @param {Function} options.createWork function({record, document, send}) → a session's leases and streams
 	 * @param {Object} [options.decisions] DecisionReporter of the sessions' suggestion outcomes
 	 * @param {Number} [options.helloTimeoutMs]
+	 * @param {Number} [options.observeRefreshMs] Time between two re-checks of the observe sessions
 	 * @param {Function} [options.onWatch] function(socket, message): opens a watch whose first frame is `watch`
 	 *   (§1.11, WatchOpener)
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, onWatch = null, logger = console }) {
-		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs, onWatch, logger });
+	constructor({ opener, registry, handlers, observeHandlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, observeRefreshMs = DEFAULT_OBSERVE_REFRESH_MS, onWatch = null, logger = console }) {
+		Object.assign(this, { opener, registry, handlers, observeHandlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs, observeRefreshMs, onWatch, logger });
 		this.sessions = new Set();
 		this.webSocketServer = null;
+		this.refreshTimer = null;
+		this.refreshing = null;
 	}
 
 	/**
@@ -96,6 +104,7 @@ class IntentEndpoint {
 			socket: ws,
 			opener: this.opener,
 			handlers: this.handlers,
+			observeHandlers: this.observeHandlers,
 			view: this.view,
 			limits: this.limits,
 			feed: this.feed,
@@ -111,6 +120,53 @@ class IntentEndpoint {
 		this.sessions.add(session);
 		ws.on('close', () => this.sessions.delete(session));
 		session.start();
+		this.startRefresh();
+	}
+
+	/**
+	 * This function starts the periodic re-check of the observe sessions
+	 * (§1.12), once: Gaia does not report a change of `aiMode`, so a session on
+	 * a doc whose mode left `mine` and `everywhere` ends at the latest here.
+	 *
+	 * @method startRefresh
+	 * @private
+	 */
+	startRefresh() {
+		if (this.refreshTimer !== null) {
+			return;
+		}
+		this.refreshTimer = setInterval(() => {
+			// A tick whose Gaia calls outlast the interval is not overlapped by the next.
+			if (this.refreshing !== null) {
+				return;
+			}
+			this.refreshing = this.refreshObservers()
+				.catch((error) => {
+					this.logger.error(`collab: observe sessions not re-checked (${error?.name})`);
+				})
+				.finally(() => {
+					this.refreshing = null;
+				});
+		}, this.observeRefreshMs);
+		this.refreshTimer.unref?.();
+	}
+
+	/**
+	 * This function re-checks every open observe session with its own token
+	 * (§1.12). A check Gaia cannot answer keeps the session.
+	 *
+	 * @method refreshObservers
+	 * @returns {Promise<void>}
+	 * @public
+	 */
+	async refreshObservers() {
+		const open = [...this.sessions].filter((session) => session.isObserving());
+		await Promise.all(open.map(async (session) => {
+			const stop = await this.stopReason(session, 'refresh');
+			if (stop !== null) {
+				session.stopAccess(stop);
+			}
+		}));
 	}
 
 	/**
@@ -139,7 +195,7 @@ class IntentEndpoint {
 	/**
 	 * @method stopReason
 	 * @param {IntentSession} session
-	 * @param {String} reason
+	 * @param {String} reason Reason of the re-check: locked, unlocked, deleted, access, or refresh (observe sessions)
 	 * @returns {Promise<String|null>} The `stopped` reason, null to keep the session
 	 * @private
 	 */
@@ -202,6 +258,8 @@ class IntentEndpoint {
 	 * @public
 	 */
 	closeAll() {
+		clearInterval(this.refreshTimer);
+		this.refreshTimer = null;
 		for (const session of this.sessions) {
 			session.shutdown();
 		}

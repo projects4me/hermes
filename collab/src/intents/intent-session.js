@@ -3,6 +3,8 @@
  * `hello`, opens the session, sends `ready` and the first `snapshot`, then
  * answers each message by its `ref` with exactly one `ok` or `error`. The
  * message types live in a handler table, so new types need no change here.
+ * An observe session (§1.12) gets the feed only, and answers its messages
+ * from a table of its own (every write refused `read_only`).
  *
  * Only types, codes and ids are logged: never a token or a frame.
  */
@@ -29,6 +31,8 @@ class IntentSession {
 	 * @param {Object} options.opener SessionOpener
 	 * @param {Map<String, Function>} options.handlers Message type → handler({session, document, message, control, work}) → ok
 	 *   fields; a handler that answers later calls `control.defer()` and replies through what it returns
+	 * @param {Map<String, Function>} [options.observeHandlers] The handler table of an observe session (§1.12);
+	 *   by default it answers every type `bad_message`
 	 * @param {Function} options.view function(Y.Doc) → `{blocks, suggestions, notes}` (doc-view)
 	 * @param {Object} options.limits The `limits` of `ready`
 	 * @param {{intervalMs: Number, bufferBytes: Number}} options.feed Change feed timing and backpressure (§1.7)
@@ -44,8 +48,8 @@ class IntentSession {
 	 *   frame is a `watch` (§1.11); without it a `watch` is refused like any frame other than `hello`
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, decisions = SEND_ONLY, onWatch = null, now = Date.now, logger = console }) {
-		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, decisions, onWatch, logger });
+	constructor({ socket, opener, handlers, observeHandlers = new Map(), view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, decisions = SEND_ONLY, onWatch = null, now = Date.now, logger = console }) {
+		Object.assign(this, { socket, opener, handlers, observeHandlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, decisions, onWatch, logger });
 		this.limiter = new MessageLimiter({ perSecond: messagesPerSecond, now });
 		this.credentials = null;
 		this.state = STATES.hello;
@@ -155,7 +159,7 @@ class IntentSession {
 	 * request is gone (§1.2 "While connected"): `stopped`, then close.
 	 *
 	 * @method stopAccess
-	 * @param {String} reason `access_lost`, `locked`, `deleted` or `request_closed`
+	 * @param {String} reason `access_lost`, `locked`, `deleted`, `request_closed` or `ai_mode`
 	 * @public
 	 */
 	stopAccess(reason) {
@@ -186,6 +190,15 @@ class IntentSession {
 	 */
 	isOn(document) {
 		return document !== undefined && this.document === document;
+	}
+
+	/**
+	 * @method isObserving
+	 * @returns {Boolean} Whether the session is an open observe session (§1.12)
+	 * @public
+	 */
+	isObserving() {
+		return this.state === STATES.ready && this.isObserver();
 	}
 
 	/**
@@ -228,7 +241,7 @@ class IntentSession {
 			const hello = parseHello(message);
 			opened = await this.opener.open(hello);
 			// Kept for the access re-check (§1.2); never logged.
-			this.credentials = { token: hello.token, docId: hello.docId, requestId: hello.requestId };
+			this.credentials = { token: hello.token, docId: hello.docId, requestId: hello.requestId, observe: hello.observe };
 		} catch (error) {
 			if (!(error instanceof IntentError)) {
 				this.logger.error(`collab: agent session not opened (${error.name}: ${error.message})`);
@@ -252,16 +265,27 @@ class IntentSession {
 			sessionId: this.record.id,
 			actedFor: this.record.actedFor,
 			checkpointVersionId: opened.checkpointVersionId,
-			limits: this.limits
+			limits: this.limits,
+			observe: this.isObserver()
 		}));
 		this.send(snapshot);
 		this.startFeed(view);
-		this.logger.log(`collab: agent session ${this.record.id} on ${this.record.documentName} ready (request ${this.record.requestId})`);
+		const purpose = this.isObserver() ? 'observe' : `request ${this.record.requestId}`;
+		this.logger.log(`collab: agent session ${this.record.id} on ${this.record.documentName} ready (${purpose})`);
+	}
+
+	/**
+	 * @method isObserver
+	 * @returns {Boolean} Whether the session is a read-only observe session (§1.12)
+	 * @private
+	 */
+	isObserver() {
+		return this.record?.observe === true;
 	}
 
 	/**
 	 * This function starts the change feed and the decision watcher of the session (§1.7), and its leases and
-	 * streams (§1.5, §1.6).
+	 * streams (§1.5, §1.6). An observe session writes nothing, so it gets the change feed only.
 	 *
 	 * @method startFeed
 	 * @param {Object} view The view sent in the first `snapshot`
@@ -271,22 +295,25 @@ class IntentSession {
 		const send = (frame) => this.send(frame);
 		const record = this.record;
 		const report = (decision) => this.decisions.report({ record, send, decision });
-		this.watchers = [
-			new ChangeFeed({
-				document: this.document,
-				sessionId: this.record.id,
-				view: this.view,
-				send,
-				takeSeq: () => this.seq++,
-				bufferedBytes: () => this.socket.bufferedAmount ?? 0,
-				intervalMs: this.feed.intervalMs,
-				bufferBytes: this.feed.bufferBytes,
-				logger: this.logger
-			}),
-			new DecisionWatcher({ document: this.document, record, report, logger: this.logger })
-		];
-		this.watchers[0].start(view);
-		this.watchers[1].start();
+		const feed = new ChangeFeed({
+			document: this.document,
+			sessionId: this.record.id,
+			view: this.view,
+			send,
+			takeSeq: () => this.seq++,
+			bufferedBytes: () => this.socket.bufferedAmount ?? 0,
+			intervalMs: this.feed.intervalMs,
+			bufferBytes: this.feed.bufferBytes,
+			logger: this.logger
+		});
+		this.watchers = [feed];
+		feed.start(view);
+		if (this.isObserver()) {
+			return;
+		}
+		const decisions = new DecisionWatcher({ document: this.document, record, report, logger: this.logger });
+		this.watchers.push(decisions);
+		decisions.start();
 		this.work = this.createWork({ record: this.record, document: this.document, send });
 		this.work.start();
 	}
@@ -304,7 +331,8 @@ class IntentSession {
 			return;
 		}
 		const ref = typeof message?.ref === 'string' && message.ref !== '' && message.ref.length <= MAX_REF_LENGTH ? message.ref : null;
-		const handler = typeof message?.type === 'string' ? this.handlers.get(message.type) : undefined;
+		const handlers = this.isObserver() ? this.observeHandlers : this.handlers;
+		const handler = typeof message?.type === 'string' ? handlers.get(message.type) : undefined;
 		let problem = null;
 		if (message === null || typeof message !== 'object') {
 			problem = 'Frames must be JSON objects';

@@ -1,6 +1,8 @@
 /**
  * The open agent sessions of each doc (contract §1.2 step 6): at most
- * `sessionsPerDoc` per doc, and one per Docassist request.
+ * `sessionsPerDoc` per doc, and one per Docassist request. Observe sessions
+ * (§1.12) have slots of their own: one per agent user per doc, apart from
+ * that limit.
  */
 const { randomUUID } = require('node:crypto');
 
@@ -16,6 +18,7 @@ class SessionRegistry {
 	constructor({ sessionsPerDoc }) {
 		this.sessionsPerDoc = sessionsPerDoc;
 		this.docs = new Map();
+		this.observers = new Map();
 	}
 
 	/**
@@ -44,27 +47,51 @@ class SessionRegistry {
 	}
 
 	/**
+	 * This function takes an observe session slot on a doc (§1.12), unless the
+	 * agent user already observes it. It does not count toward `sessionsPerDoc`.
+	 *
+	 * @method reserveObserver
+	 * @param {Object} session
+	 * @param {String} session.documentName
+	 * @param {String} session.userId The agent user
+	 * @returns {{id: String, documentName: String, requestId: null, userId: String, actedFor: null, observe: true}|null}
+	 *   The session record, or null when refused
+	 * @public
+	 */
+	reserveObserver({ documentName, userId }) {
+		const sessions = this.observers.get(documentName) ?? new Map();
+		if ([...sessions.values()].some((session) => session.userId === userId)) {
+			return null;
+		}
+		const record = Object.freeze({ id: randomUUID(), documentName, requestId: null, userId, actedFor: null, observe: true });
+		sessions.set(record.id, record);
+		this.observers.set(documentName, sessions);
+		return record;
+	}
+
+	/**
 	 * This function frees a session's slot. Releasing twice does nothing.
 	 *
 	 * @method release
-	 * @param {Object} record From reserve()
+	 * @param {Object} record From reserve() or reserveObserver()
 	 * @public
 	 */
 	release(record) {
-		const sessions = this.docs.get(record.documentName);
+		const slots = record.observe === true ? this.observers : this.docs;
+		const sessions = slots.get(record.documentName);
 		if (!sessions) {
 			return;
 		}
 		sessions.delete(record.id);
 		if (sessions.size === 0) {
-			this.docs.delete(record.documentName);
+			slots.delete(record.documentName);
 		}
 	}
 
 	/**
 	 * @method sessionsOf
 	 * @param {String} documentName
-	 * @returns {Array<Object>} The open session records of the doc
+	 * @returns {Array<Object>} The open session records of the doc, observe sessions apart
 	 * @public
 	 */
 	sessionsOf(documentName) {

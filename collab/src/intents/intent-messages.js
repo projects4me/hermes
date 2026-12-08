@@ -14,6 +14,7 @@ const HELLO_CLOSE_CODES = Object.freeze({
 	forbidden: 4403,
 	request_mismatch: 4403,
 	doc_locked: 4403,
+	ai_mode: 4403,
 	// The contract names no close code for no_writer; it is a refusal of access to the doc for now.
 	no_writer: 4403,
 	protocol_version: 4409,
@@ -88,12 +89,19 @@ function okFrame(ref, fields = {}) {
 }
 
 /**
+ * This function returns `ready` (§1.2). An observe session's (§1.12) acts for
+ * nobody and takes no checkpoint: `actedFor` and `checkpointVersionId` are
+ * null, and it says `observe: true`.
+ *
  * @method readyFrame
- * @param {Object} ready `sessionId`, `actedFor`, `checkpointVersionId`, `limits`
+ * @param {Object} ready `sessionId`, `actedFor`, `checkpointVersionId`, `limits`, `observe`
  * @returns {String} JSON
  * @public
  */
-function readyFrame({ sessionId, actedFor, checkpointVersionId, limits }) {
+function readyFrame({ sessionId, actedFor, checkpointVersionId, limits, observe = false }) {
+	if (observe) {
+		return JSON.stringify({ type: 'ready', sessionId, observe: true, actedFor: null, checkpointVersionId: null, limits });
+	}
 	return JSON.stringify({ type: 'ready', sessionId, actedFor, checkpointVersionId, limits });
 }
 
@@ -153,11 +161,14 @@ function stoppedFrame(reason) {
 
 /**
  * This function checks the shape of a `hello` (§1.1) and returns its fields.
- * The versions are checked later, after Gaia's checks (§1.2 order).
+ * A `hello` with `observe: true` opens a read-only session (§1.12) and names
+ * no `requestId`. The versions are checked later, after Gaia's checks (§1.2
+ * order).
  *
  * @method parseHello
  * @param {*} message Parsed frame
- * @returns {{protocolVersion: *, schemaVersion: *, docId: String, requestId: String, token: String}}
+ * @returns {{protocolVersion: *, schemaVersion: *, docId: String, requestId: String|null, token: String,
+ *   observe: Boolean}}
  * @throws {IntentError} `bad_message` for any other frame, `unauthenticated` for a missing token
  * @public
  */
@@ -165,7 +176,14 @@ function parseHello(message) {
 	if (message === null || typeof message !== 'object' || message.type !== 'hello') {
 		throw new IntentError('bad_message', 'The first message must be hello');
 	}
-	for (const field of ['docId', 'requestId']) {
+	if (message.observe !== undefined && typeof message.observe !== 'boolean') {
+		throw new IntentError('bad_message', 'hello.observe must be a boolean');
+	}
+	const observe = message.observe === true;
+	if (observe && message.requestId !== undefined) {
+		throw new IntentError('bad_message', 'An observe hello names no requestId');
+	}
+	for (const field of observe ? ['docId'] : ['docId', 'requestId']) {
 		if (typeof message[field] !== 'string' || message[field] === '' || message[field].length > 64) {
 			throw new IntentError('bad_message', `hello.${field} must be a non-empty string`);
 		}
@@ -173,8 +191,8 @@ function parseHello(message) {
 	if (typeof message.token !== 'string' || message.token === '') {
 		throw new IntentError('unauthenticated', 'hello.token is missing');
 	}
-	const { protocolVersion, schemaVersion, docId, requestId, token } = message;
-	return { protocolVersion, schemaVersion, docId, requestId, token };
+	const { protocolVersion, schemaVersion, docId, token } = message;
+	return { protocolVersion, schemaVersion, docId, requestId: observe ? null : message.requestId, token, observe };
 }
 
 /**

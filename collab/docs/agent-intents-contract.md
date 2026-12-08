@@ -38,7 +38,8 @@ The first frame must be `hello`, within 5 s of the upgrade, else close `4401 hel
 
 The token travels in the first frame, not in the URL, so it never reaches access logs. It is never logged.
 
-Instead of `hello`, the first frame may be `watch` (§1.11): a connection that only hears of activity on docs.
+Instead of `hello`, the first frame may be `watch` (§1.11): a connection that only hears of activity on docs. A
+`hello` with `"observe": true` and no `requestId` opens a read-only observe session (§1.12).
 
 ### 1.2 Authentication: who the agent is and who it acts for
 
@@ -334,6 +335,7 @@ it is accepted. The long-term record is `Docassist`.
 | `unauthenticated` | Token refused by Gaia, or no `hello` in 5 s | `4401` |
 | `forbidden` | `doc.get` denied, doc not visible, or access lost on re-check | `4403` |
 | `request_mismatch` | `Docassist` missing, for another doc or agent, or closed | `4403` |
+| `ai_mode` | Observe `hello` (§1.12) on a doc whose `aiMode` is not `mine` or `everywhere`; `details.aiMode` | `4403` |
 | `doc_locked` | Doc locked (at `hello`, or on re-check) | `4403` |
 | `no_writer` | No person with write access connected | at `hello`: `4403`; later: no |
 | `too_many_sessions` | Session limit per doc, or a session for this `requestId` exists | `4429` |
@@ -346,11 +348,13 @@ it is accepted. The long-term record is `Docassist`.
 | `too_many_pending` | Open suggestions, streams, notes or leases over their limit | no |
 | `rate_limited` | Over the message rate; `details.retryAfterMs`; the `ref` stays unused | no; refused for 10 s in a row: `4429` |
 | `not_found` | Unknown `streamId` or `leaseId` (also after it was removed) | no |
+| `read_only` | A write (any message but `stop`) from an observe session (§1.12) | no |
 | `checkpoint_failed` | The checkpoint version (§3.1) could not be saved at `hello` | `4503` |
 | `internal` | Unexpected server failure; nothing was applied | no |
 
 `stopped` is sent before every server-side close after `ready`:
-`{"type": "stopped", "reason": "done|cancelled|failed|disconnected|locked|deleted|access_lost|request_closed|schema_version|unloaded"}`.
+`{"type": "stopped", "reason": "done|cancelled|failed|disconnected|locked|deleted|access_lost|request_closed|schema_version|unloaded|ai_mode"}`
+(`ai_mode` only for observe sessions, §1.12).
 
 ### 1.10 Limits and batching of agent writes
 
@@ -406,12 +410,46 @@ first frame on `/intents`, within 5 s, is:
   ```
 
   `by` lists the people whose updates were in the batch. Agents' writes (origin `agent:`), restores and suggestions
-  that leave the accepted view are not activity. The ping carries no content: the agent opens a session (or the
-  read-only feed, ah-5439) to read the doc.
+  that leave the accepted view are not activity. The ping carries no content: the agent opens a session (or an
+  observe session, §1.12) to read the doc.
 - **No writes.** Every frame a watch sends is answered `error` `forbidden` (with its `ref`), within
   `COLLAB_AGENT_MESSAGES_PER_SECOND`; a binary frame closes `4400`, a frame over `maxFrameBytes` `1009`, refusals for
   10 s `4429`. The server ends a watch only when it stops (`stopped` `disconnected`, close `1001`); the service
   reconnects after any close.
+
+### 1.12 Observe: the feed without a request, on docs in a proactive AI mode (D-036)
+
+After an `activity` ping (§1.11) an agent (Clio, for its proactive mode) reads the doc to decide whether a run is
+worth it, without logging a `Docassist` run just to look. Its first frame on `/intents`, within 5 s, is a `hello`
+with `observe` and no `requestId`, with the agent's own (delegated) token as in §1.2:
+
+```json
+{"type": "hello", "observe": true, "protocolVersion": 1, "schemaVersion": 1, "docId": "<Gaia Doc id>",
+ "token": "<bearer token>"}
+```
+
+- **Checks.** §1.2 steps 1 and 2 (token, `doc.get`, the doc readable and not locked), then the doc's `aiMode`, from
+  the same read (`asked` when it has none), must be `mine` or `everywhere`, else `ai_mode` with `details.aiMode`
+  (close `4403`). Then the versions (step 4). The doc must be loaded (a person, writer or reader, has it open),
+  else `no_writer` (`4403`). A `requestId` in an observe `hello` (even `null`: leave the field out), or an
+  `observe` that is not a boolean, is `bad_message` (`4400`).
+- **Limit.** One observe session per agent user per doc (`too_many_sessions`, `4429`). Observe sessions do not
+  count toward `COLLAB_AGENT_SESSIONS_PER_DOC`, and the agent may hold a regular session on the same doc beside one.
+- **No checkpoint.** The server takes no version (§3.1). `ready` says so:
+
+  ```json
+  {"type": "ready", "sessionId": "<server id>", "observe": true, "actedFor": null, "checkpointVersionId": null,
+   "limits": {…}}
+  ```
+
+- **Feed only.** The session receives `snapshot` and `changes` (§1.7) and nothing else: no `suggestion`, no
+  `lease.ended`. Every message but `stop` is answered `error` `read_only` (with its `ref`; an unknown type stays
+  `bad_message`), within `COLLAB_AGENT_MESSAGES_PER_SECOND`. `stop` ends it as in §1.5.
+- **Ends** as a regular session does (§1.2 "While connected"): `access_lost`, `locked`, `deleted` on the access
+  re-check, `unloaded` when the doc unloads, `disconnected`. It also ends with `stopped` `ai_mode` (close `4403`)
+  when a re-check reads an `aiMode` other than `mine` or `everywhere`. Observe sessions are re-checked with their own
+  token on every access re-check and every 5 minutes, because Gaia does not report a mode change yet (D-035). To act,
+  the agent asks Gaia for a `Docassist` and opens a regular session.
 
 ---
 

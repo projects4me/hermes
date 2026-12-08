@@ -229,6 +229,9 @@ function createStubGaia() {
 		lockDoc(id, locked) {
 			docs.get(id).locked = locked;
 		},
+		setAiMode(id, aiMode) {
+			docs.get(id).aiMode = aiMode;
+		},
 		deleteDoc(id) {
 			docs.delete(id);
 		},
