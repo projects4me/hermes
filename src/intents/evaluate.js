@@ -2,6 +2,7 @@ const {
 	validateIntentsSet,
 	validationErrors,
 	USER_SCOPED_EVENTS,
+	DUAL_SCOPED_EVENTS,
 	RUNTIMES_SCOPE,
 	RUNTIME_SCOPED_EVENTS,
 	RUNTIME_SERVICE_KIND,
@@ -36,8 +37,10 @@ function normalizeIntent(intent) {
  * (`service:<serviceKind>`), and only for its kind's service-scoped events.
  * No other socket may use a service scope or a service-scoped event.
  * User-scoped events (notification.created, workflow.agent.run.requested)
- * require projectId === 'user:<socketUserId>'. All other events require
- * projectId to be in authorizedProjectIds.
+ * require projectId === 'user:<socketUserId>'. Dual-scoped events (the
+ * conversation events, D-038) accept either that own user scope or a project
+ * id in authorizedProjectIds. All other events require projectId to be in
+ * authorizedProjectIds.
  *
  * @method isIntentAuthorized
  * @param {Object} intent { projectId, eventName }
@@ -60,8 +63,12 @@ function isIntentAuthorized(intent, projectIds, socketUserId, serviceKind = null
 		|| isServiceScopedEvent(intent.eventName)) {
 		return false;
 	}
+	const ownUserScope = socketUserId ? `user:${socketUserId}` : null;
 	if (USER_SCOPED_EVENTS.has(intent.eventName)) {
-		return intent.projectId === `user:${socketUserId}`;
+		return intent.projectId === ownUserScope;
+	}
+	if (DUAL_SCOPED_EVENTS.has(intent.eventName) && intent.projectId === ownUserScope) {
+		return true;
 	}
 	return projectIds.has(intent.projectId);
 }

@@ -282,3 +282,62 @@ test('user, agent and runtime sockets are refused service scopes and service-sco
 		assert.ok(result.ack.rejected.every((r) => r.reason === 'project_not_authorized'));
 	}
 });
+
+const CONVERSATION_EVENTS = [
+	'conversation.created',
+	'conversation.comment.created',
+	'conversation.comment.updated',
+	'conversation.comment.deleted',
+	'conversation.vote.added',
+	'conversation.vote.removed'
+];
+
+function evaluateOne(intent, projectIds, userId) {
+	return evaluateIntentSet(
+		{ protocolVersion: 1, revision: 0, intents: [intent] },
+		{ revision: -1, rooms: new Set() },
+		projectIds,
+		userId
+	);
+}
+
+test('conversation event intents are accepted on the own user scope (D-038)', () => {
+	for (const eventName of CONVERSATION_EVENTS) {
+		const result = evaluateOne({ projectId: 'user:user-1', eventName }, [], 'user-1');
+		assert.equal(result.ack.accepted.length, 1, eventName);
+		assert.deepEqual([...result.nextState.rooms], [compositeRoom('user:user-1', eventName)]);
+	}
+});
+
+test('conversation event intents are refused on another user\'s scope', () => {
+	for (const eventName of CONVERSATION_EVENTS) {
+		const result = evaluateOne({ projectId: 'user:user-2', eventName }, ['p1'], 'user-1');
+		assert.equal(result.ack.accepted.length, 0, eventName);
+		assert.equal(result.ack.rejected[0].reason, 'project_not_authorized');
+	}
+});
+
+test('conversation event intents on a project scope still need membership', () => {
+	for (const eventName of CONVERSATION_EVENTS) {
+		assert.equal(evaluateOne({ projectId: 'p1', eventName }, ['p1'], 'user-1').ack.accepted.length, 1, eventName);
+		const refused = evaluateOne({ projectId: 'p2', eventName }, ['p1'], 'user-1');
+		assert.equal(refused.ack.rejected[0].reason, 'project_not_authorized', eventName);
+	}
+});
+
+test('a user scope is refused when the socket has no user id', () => {
+	const result = evaluateOne({ projectId: 'user:undefined', eventName: 'conversation.created' }, [], undefined);
+	assert.equal(result.ack.accepted.length, 0);
+});
+
+test('other project events are still refused on the own user scope', () => {
+	const result = evaluateOne({ projectId: 'user:user-1', eventName: 'issue.created' }, [], 'user-1');
+	assert.equal(result.ack.rejected[0].reason, 'project_not_authorized');
+});
+
+test('a user-scoped event is refused when the socket has no user id', () => {
+	for (const userId of [undefined, null, '']) {
+		const result = evaluateOne({ projectId: `user:${userId}`, eventName: 'notification.created' }, [], userId);
+		assert.equal(result.ack.accepted.length, 0, String(userId));
+	}
+});

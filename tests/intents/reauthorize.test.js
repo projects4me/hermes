@@ -47,3 +47,11 @@ test('re-applying keeps a service socket\'s own scope intents', () => {
 	const runtime = [{ projectId: 'runtimes', eventName: 'workflow.agent.run.requested' }];
 	assert.deepEqual(reauthorizeIntentState(stateOf(runtime), [], null, 'runtime').dropped, []);
 });
+
+test('re-applying keeps conversation intents on the own user scope, whatever the projects', () => {
+	const own = [{ projectId: 'user:user-1', eventName: 'conversation.created' }];
+	assert.deepEqual(reauthorizeIntentState(stateOf(own), ['project-1'], 'user-1').dropped, []);
+	assert.deepEqual(reauthorizeIntentState(stateOf(own), [], 'user-1').dropped, []);
+	const other = [{ projectId: 'user:user-2', eventName: 'conversation.created' }];
+	assert.deepEqual(reauthorizeIntentState(stateOf(other), ['project-1'], 'user-1').dropped, other);
+});

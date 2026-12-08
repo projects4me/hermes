@@ -71,6 +71,25 @@ const USER_SCOPED_EVENTS = new Set([
 ]);
 
 /**
+ * Events that may ride on either scope (D-038): a project id from the member
+ * list, or the subscriber's own user scope 'user:<userId>'. Gaia sends the
+ * events of direct and group threads to each participant's user scope, and
+ * the events of project threads to the project.
+ *
+ * @property DUAL_SCOPED_EVENTS
+ * @type Set<String>
+ * @public
+ */
+const DUAL_SCOPED_EVENTS = new Set([
+	'conversation.created',
+	'conversation.comment.created',
+	'conversation.comment.updated',
+	'conversation.comment.deleted',
+	'conversation.vote.added',
+	'conversation.vote.removed'
+]);
+
+/**
  * The runtimes scope: the projectId Gaia publishes to so that every Talos
  * runtime (a service token of kind runtime) can take the event on one socket.
  *
@@ -224,6 +243,7 @@ module.exports = {
 	MAX_INTENTS,
 	EVENT_ALLOWLIST,
 	USER_SCOPED_EVENTS,
+	DUAL_SCOPED_EVENTS,
 	RUNTIMES_SCOPE,
 	RUNTIME_SCOPED_EVENTS,
 	RUNTIME_SERVICE_KIND,
