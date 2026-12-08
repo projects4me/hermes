@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
 	EVENT_ALLOWLIST,
 	USER_SCOPED_EVENTS,
+	DUAL_SCOPED_EVENTS,
 	RUNTIMES_SCOPE,
 	RUNTIME_SCOPED_EVENTS,
 	SERVICE_SCOPED_EVENTS,
@@ -90,4 +91,19 @@ test('workflow.run.finished is project-scoped: not user, runtime or service scop
 	assert.equal(USER_SCOPED_EVENTS.has('workflow.run.finished'), false);
 	assert.equal(RUNTIME_SCOPED_EVENTS.has('workflow.run.finished'), false);
 	assert.equal(isServiceScopedEvent('workflow.run.finished'), false);
+});
+
+test('dual-scoped events are the conversation events, none of them user-only (D-038)', () => {
+	assert.deepEqual([...DUAL_SCOPED_EVENTS], [
+		'conversation.created',
+		'conversation.comment.created',
+		'conversation.comment.updated',
+		'conversation.comment.deleted',
+		'conversation.vote.added',
+		'conversation.vote.removed'
+	]);
+	for (const name of DUAL_SCOPED_EVENTS) {
+		assert.equal(EVENT_ALLOWLIST.includes(name), true, name);
+		assert.equal(USER_SCOPED_EVENTS.has(name), false, name);
+	}
 });

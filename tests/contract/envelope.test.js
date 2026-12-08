@@ -121,3 +121,20 @@ test('search.semantic.changed is accepted on /publish on the ares service scope 
 		assert.deepEqual(validateEventEnvelope.errors.map((e) => e.path), ['/projectId'], projectId);
 	}
 });
+
+test('conversation events are accepted on /publish on a project or a user scope (D-038)', () => {
+	const envelope = {
+		schemaVersion: 1,
+		eventId: 'event-1',
+		eventName: 'conversation.comment.created',
+		occurredAt: '2026-12-08T10:00:00Z',
+		projectId: 'project-1',
+		resource: { type: 'conversationroom', id: 'room-1' },
+		actorId: 'user-1',
+		changes: {}
+	};
+	assert.equal(validateEventEnvelope(envelope), true);
+	assert.equal(validateEventEnvelope({ ...envelope, projectId: 'user:user-2' }), true);
+	assert.equal(validateEventEnvelope({ ...envelope, projectId: 'runtimes' }), false);
+	assert.equal(validateEventEnvelope({ ...envelope, projectId: 'service:ares' }), false);
+});

@@ -387,6 +387,17 @@ are out of scope here.
 
 ---
 
+### D-038 — Conversation events accept the project scope or the subscriber's own user scope
+
+| | |
+|---|---|
+| Status | Accepted (ah-5468, a request from A Prometheus, idea "Threads"; adapted in the drift check); amends D-009, protocol version 1 |
+| Decision | `DUAL_SCOPED_EVENTS` (`src/contract/names.js`) carries `conversation.created`, `conversation.comment.created`, `conversation.comment.updated`, `conversation.comment.deleted`, `conversation.vote.added` and `conversation.vote.removed`. For these, an intent is accepted on a project id the socket is a member of (D-008, unchanged) or on `user:<socketUserId>`, the socket's own user scope; another user's scope is refused with `project_not_authorized`, and a socket without a user id has no user scope. That last rule applies to the user-scoped events of D-009 too: before, a socket without a user id matched `user:undefined`; now it is refused. Runtime and service sockets are unchanged: they may not take these events. `/publish` accepts these events on a project id or a `user:` scope, as it already did (it checks only the runtimes and service scopes); runtimes and service scopes stay refused. No event name, envelope field or room format changes. |
+| Rationale | Gaia sends the events of direct and group threads to each participant's user scope (`user:<id>`), so members of the project who are not in the thread never receive them; project threads keep the project scope. An event name used to have exactly one scope (project or user, D-009); the conversation events need both, and reusing the user-scope check keeps the access rule in one place. |
+| Implications | Prometheus subscribes to the conversation events on its own `user:` scope as well as on the project, and Gaia publishes people-thread events once per participant. Gaia's event registry marks these events `scopes: ['project', 'user']`; `scripts/check-event-registry.js` now reads an event with both scopes as dual-scoped (and only a user scope without project as user-scoped), and reports a registry dual-scoped event missing from `DUAL_SCOPED_EVENTS`. It does not report an event Hermes has as dual-scoped while Gaia still lists only the project scope (accepting the extra scope loses no event), so this change and the Gaia change can merge in either order. Adding an event to the set is an ADR entry plus a test. |
+
+---
+
 ## Open questions
 
 - Replace `projectId: "user:…"` with a real `scope` field (requires Gaia + Prometheus).

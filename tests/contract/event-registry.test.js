@@ -27,3 +27,17 @@ test('user scope drift fails both ways', () => {
 	assert.ok(compareRegistry(registry, ['a.created', 'u.changed'], []).some((l) => l.includes('USER_SCOPED_EVENTS: missing')));
 	assert.ok(compareRegistry(registry, ['a.created', 'u.changed'], ['u.changed', 'a.created']).some((l) => l.includes('USER_SCOPED_EVENTS: extra')));
 });
+
+test('an event with project and user scopes must be dual-scoped in Hermes (D-038)', () => {
+	const dual = [...registry, { name: 'c.created', scopes: ['project', 'user'], channels: ['hermes'], enabled: true }];
+	const allowlist = ['a.created', 'u.changed', 'c.created'];
+	assert.deepEqual(compareRegistry(dual, allowlist, ['u.changed'], ['c.created']), []);
+	const missing = compareRegistry(dual, allowlist, ['u.changed'], []);
+	assert.ok(missing.some((l) => l.includes('DUAL_SCOPED_EVENTS: missing') && l.includes('c.created')));
+	assert.ok(compareRegistry(dual, allowlist, ['u.changed', 'c.created'], ['c.created'])
+		.some((l) => l.includes('USER_SCOPED_EVENTS: extra')));
+});
+
+test('a dual-scoped event Gaia still publishes to the project only is not drift', () => {
+	assert.deepEqual(compareRegistry(registry, ['a.created', 'u.changed'], ['u.changed'], ['a.created']), []);
+});
