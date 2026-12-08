@@ -330,6 +330,7 @@ read-only mode and the access re-check of agent sessions (ah-5323).
 | `COLLAB_AGENT_MAX_FRAME_BYTES` | `262144` (256 KB) | Largest frame from an agent |
 | `COLLAB_AGENT_MESSAGES_PER_SECOND` | `20` | Token bucket per agent session (burst of the same size); `stream.update` counts. Over it: `rate_limited` with `details.retryAfterMs`; refused for 10 s: close `4429` |
 | `COLLAB_FEED_INTERVAL_MS`, `COLLAB_FEED_BUFFER_BYTES` | `250`, `1048576` | Least time between two `changes` to one session; queued feed that triggers a resync `snapshot` (contract §1.7) |
+| `COLLAB_WATCH_SESSIONS`, `COLLAB_ACTIVITY_INTERVAL_MS` | `4`, `2000` | Open watches on the server; least time between two `activity` pings for one doc (contract §1.11) |
 | `COLLAB_AGENT_MAX_CHANGES`, `COLLAB_AGENT_MAX_OPEN_SUGGESTIONS`, `COLLAB_AGENT_MAX_OPEN_NOTES`, `COLLAB_AGENT_MAX_STREAMS`, `COLLAB_AGENT_MAX_LEASES`, `COLLAB_STREAM_APPLY_MS`, `COLLAB_LEASE_EDITS` | `50`, `20`, `100`, `2`, `5`, `100`, `5` | Agent limits of contract §1.10, sent in `ready.limits`; enforced by the writes, streams and leases |
 
 ## Run

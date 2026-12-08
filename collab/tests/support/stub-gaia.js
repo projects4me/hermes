@@ -87,6 +87,10 @@ function createStubGaia() {
 				}))
 			});
 		}
+		if (method === 'GET' && url.pathname === '/api/v1/doc') {
+			const ids = [...docs.keys()].filter((id) => !user.docIds || user.docIds.includes(id));
+			return reply(200, { data: ids.slice(0, 1).map((id) => ({ type: 'doc', id, attributes: { ...docs.get(id) } })) });
+		}
 		const docMatch = /^\/api\/v1\/doc\/([^/]+)$/.exec(url.pathname);
 		if (method === 'GET' && docMatch) {
 			const doc = docs.get(docMatch[1]);

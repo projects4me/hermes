@@ -40,10 +40,12 @@ class IntentSession {
 	 * @param {Function} options.onEnd function(record, reason), once, when an opened session ends
 	 * @param {Object} [options.decisions] DecisionReporter: where the session's suggestion outcomes go (§2.3);
 	 *   by default only to the agent
+	 * @param {Function} [options.onWatch] function(socket, message): takes over the connection when its first
+	 *   frame is a `watch` (§1.11); without it a `watch` is refused like any frame other than `hello`
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, decisions = SEND_ONLY, now = Date.now, logger = console }) {
-		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, decisions, logger });
+	constructor({ socket, opener, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, helloTimeoutMs, createWork, onEnd, decisions = SEND_ONLY, onWatch = null, now = Date.now, logger = console }) {
+		Object.assign(this, { socket, opener, handlers, view, limits, feed, maxFrameBytes, helloTimeoutMs, createWork, onEnd, decisions, onWatch, logger });
 		this.limiter = new MessageLimiter({ perSecond: messagesPerSecond, now });
 		this.credentials = null;
 		this.state = STATES.hello;
@@ -101,7 +103,12 @@ class IntentSession {
 			return;
 		}
 		const message = parseJson(data);
-		if (this.state === STATES.hello) {
+		if (this.state === STATES.hello && message?.type === 'watch' && this.onWatch !== null) {
+			// No session opens on this connection: the watch takes it over.
+			clearTimeout(this.timer);
+			this.state = STATES.closed;
+			this.onWatch(this.socket, message);
+		} else if (this.state === STATES.hello) {
 			this.hello(message).catch((error) => {
 				this.logger.error(`collab: agent session not opened (${error.name}: ${error.message})`);
 				this.refuse(new IntentError('internal', 'Unexpected server failure'));

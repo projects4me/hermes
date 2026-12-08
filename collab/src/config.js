@@ -14,7 +14,9 @@ const AGENT_LIMIT_VARIABLES = Object.freeze({
 	maxOpenStreams: 'COLLAB_AGENT_MAX_STREAMS',
 	maxLeases: 'COLLAB_AGENT_MAX_LEASES',
 	feedIntervalMs: 'COLLAB_FEED_INTERVAL_MS',
-	feedBufferBytes: 'COLLAB_FEED_BUFFER_BYTES'
+	feedBufferBytes: 'COLLAB_FEED_BUFFER_BYTES',
+	watchSessions: 'COLLAB_WATCH_SESSIONS',
+	activityIntervalMs: 'COLLAB_ACTIVITY_INTERVAL_MS'
 });
 
 const DEFAULT_PORT = 1234;
