@@ -44,6 +44,7 @@ const {
 const { LeaseBook } = require('./intents/lease-book');
 const { SessionWork } = require('./intents/session-work');
 const { watchNoteOrphans } = require('./intents/note-orphans');
+const { watchBlockAuthors } = require('./intents/block-authors');
 const { isAgentOrigin } = require('./intents/feed-origin');
 const { buildDocView } = require('./intents/doc-view');
 const { createWatchAccess } = require('./intents/watch-access');
@@ -330,6 +331,7 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 			}
 			versions.open(documentName, document);
 			watchNoteOrphans(document);
+			watchBlockAuthors(document);
 			await saveMigration(documentName, document, socketId, context);
 			// Not awaited: the watches read the doc from Gaia without holding up its load.
 			watches.loaded(documentName).catch((error) => {

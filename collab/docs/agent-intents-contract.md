@@ -259,7 +259,7 @@ The agent reads the doc only through the feed.
 ```json
 {"type": "snapshot", "seq": 0, "schemaVersion": 1,
  "blocks": [{"blockId": "k3m…", "hash": "9f2c…", "type": "paragraph", "text": "Contacts are…",
-             "node": {<ProseMirror JSON, accepted view>}, "parentId": null}],
+             "node": {<ProseMirror JSON, accepted view>}, "parentId": null, "authors": ["<user id>", …]}],
  "suggestions": [{"id": "s_…", "kind": "proposedBlock|insert|delete", "blockIds": ["…"], "source": "agent",
                   "authorId": "…", "requestId": "…", "streaming": false}],
  "notes": [{<note>}]}
@@ -270,12 +270,21 @@ base of `replaceText` and `quote` offsets; `parentId` is set for the children of
 suggestions are listed separately, so the agent can see what is already proposed (Clio's "no duplicate, at most N
 pending" check).
 
+`authors` (D-037) are the people who wrote the block, as user ids in first-write order: everyone whose connection's
+update touched it (changed its content or attributes, or added it) since authors are recorded. Updates of agent
+sessions, restores and the server's own transactions add no one; accepting a suggestion is a person's update, so an
+accepted suggestion is credited to the person who accepted it. Blocks nobody has written since then (content from
+before this field, or written only by agents) have `[]`: an agent treats that as unknown, not as nobody. The server
+keeps authors in the Y.Map `blockAuthors` of the doc (block id → user ids), so they are saved and loaded with it;
+the editor never writes that map. A block keeps at most 100 authors. `authors` and `by` are advisory: the map is part
+of the shared doc, so a modified client could change it; they are not a permission check.
+
 **`changes`**, coalesced, at most one per `COLLAB_FEED_INTERVAL_MS` (250 ms) per session:
 
 ```json
 {"type": "changes", "seq": 7, "origin": ["person", "self"],
  "blocks": [{"op": "upsert", "blockId": "…", "after": "<previous block id or null>", "hash": "…", "type": "…",
-             "text": "…", "node": {…}, "parentId": null},
+             "text": "…", "node": {…}, "parentId": null, "authors": ["…"], "by": ["<user id>"]},
             {"op": "delete", "blockId": "…"}],
  "suggestions": [{"op": "upsert", …}, {"op": "delete", "id": "s_…"}],
  "notes": [{"op": "upsert", …}]}
@@ -283,6 +292,8 @@ pending" check).
 
 - `seq` grows by one per message. `origin` lists who caused the changes in the batch: `person`, `self` (this
   session), `agent` (another session), `restore`.
+- Every block `upsert` carries `authors` (as in `snapshot`) and `by`: the people whose updates in this batch touched
+  the block, in first-touch order; `[]` when only agents, restores or the server changed it.
 - A block appears when its accepted view or its position changed. Changes inside a pending suggestion only change
   the `suggestions` list.
 - **Backpressure.** When more than `COLLAB_FEED_BUFFER_BYTES` (1 MB) of feed is waiting to be sent to a session
@@ -321,6 +332,9 @@ Notes carry the same fields (§1.5). The Yjs transactions the server makes carry
 saves and the feed can tell them apart. An accepted suggestion becomes ordinary content saved with the accepting
 person's token (Gaia Docs D-007); the attributes go with the marks, so `html` keeps who proposed what only until
 it is accepted. The long-term record is `Docassist`.
+
+What people write carries no attributes; who wrote each block is the feed's `authors` (§1.7, D-037). The Yjs
+transactions that record it carry origin `authors`.
 
 ### 1.9 Errors
 
