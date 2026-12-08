@@ -120,6 +120,19 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 		},
 
 		/**
+		 * This function lists at most one doc the token may read. It checks a token that has no user (a
+		 * service token, Gaia rbac D-066): Gaia answers 401 when the token is refused or reaches no doc.
+		 *
+		 * @method listOneDoc
+		 * @param {String} token
+		 * @returns {Promise<Object>} JSON:API body of `GET /api/v1/doc?limit=1`
+		 * @public
+		 */
+		listOneDoc(token) {
+			return send('doc list', token, 'GET', '/api/v1/doc?limit=1');
+		},
+
+		/**
 		 * This function finds the Doccontent row of a doc (Gaia Docs D-004: one row per doc).
 		 *
 		 * @method findContent

@@ -54,10 +54,12 @@ class IntentEndpoint {
 	 * @param {Function} options.createWork function({record, document, send}) → a session's leases and streams
 	 * @param {Object} [options.decisions] DecisionReporter of the sessions' suggestion outcomes
 	 * @param {Number} [options.helloTimeoutMs]
+	 * @param {Function} [options.onWatch] function(socket, message): opens a watch whose first frame is `watch`
+	 *   (§1.11, WatchOpener)
 	 * @param {Object} [options.logger] console-like logger
 	 */
-	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, logger = console }) {
-		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs, logger });
+	constructor({ opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, onWatch = null, logger = console }) {
+		Object.assign(this, { opener, registry, handlers, view, limits, feed, maxFrameBytes, messagesPerSecond, checkAccess, createWork, decisions, helloTimeoutMs, onWatch, logger });
 		this.sessions = new Set();
 		this.webSocketServer = null;
 	}
@@ -102,6 +104,7 @@ class IntentEndpoint {
 			helloTimeoutMs: this.helloTimeoutMs,
 			createWork: this.createWork,
 			decisions: this.decisions,
+			onWatch: this.onWatch,
 			logger: this.logger,
 			onEnd: (record) => this.registry.release(record)
 		});

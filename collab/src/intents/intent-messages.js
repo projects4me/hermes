@@ -178,6 +178,49 @@ function parseHello(message) {
 }
 
 /**
+ * This function checks the shape and the version of a `watch` (§1.11).
+ *
+ * @method parseWatch
+ * @param {*} message Parsed frame
+ * @returns {{token: String}}
+ * @throws {IntentError} `bad_message` for any other frame, `unauthenticated` for a missing token,
+ *   `protocol_version` for another version
+ * @public
+ */
+function parseWatch(message) {
+	if (message === null || typeof message !== 'object' || message.type !== 'watch') {
+		throw new IntentError('bad_message', 'The first message must be hello or watch');
+	}
+	if (typeof message.token !== 'string' || message.token === '') {
+		throw new IntentError('unauthenticated', 'watch.token is missing');
+	}
+	if (message.protocolVersion !== PROTOCOL_VERSION) {
+		throw new IntentError('protocol_version', `This server speaks protocol version ${PROTOCOL_VERSION}`);
+	}
+	return { token: message.token };
+}
+
+/**
+ * @method watchingFrame
+ * @param {{watchId: String, activityIntervalMs: Number}} watching
+ * @returns {String} JSON
+ * @public
+ */
+function watchingFrame({ watchId, activityIntervalMs }) {
+	return JSON.stringify({ type: 'watching', watchId, activityIntervalMs });
+}
+
+/**
+ * @method activityFrame
+ * @param {{docId: String, projectId: String, aiMode: String, by: Array<String>, at: String}} activity
+ * @returns {String} JSON
+ * @public
+ */
+function activityFrame({ docId, projectId, aiMode, by, at }) {
+	return JSON.stringify({ type: 'activity', docId, projectId, aiMode, by, at });
+}
+
+/**
  * This function checks the versions a `hello` names against the server's (§1.2 step 4).
  *
  * @method checkVersions
@@ -209,5 +252,8 @@ module.exports = {
 	leaseEndedFrame,
 	stoppedFrame,
 	parseHello,
+	parseWatch,
+	watchingFrame,
+	activityFrame,
 	checkVersions
 };

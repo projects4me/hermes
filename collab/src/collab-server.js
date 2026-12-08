@@ -45,6 +45,9 @@ const { SessionWork } = require('./intents/session-work');
 const { watchNoteOrphans } = require('./intents/note-orphans');
 const { isAgentOrigin } = require('./intents/feed-origin');
 const { buildDocView } = require('./intents/doc-view');
+const { createWatchAccess } = require('./intents/watch-access');
+const { WatchHub } = require('./intents/watch-hub');
+const { WatchOpener } = require('./intents/watch-opener');
 
 const DEFAULT_TIMINGS = {
 	debounceMs: 2000,
@@ -159,7 +162,27 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 	const leases = new LeaseBook();
 	const writes = { view: buildDocView, hasConnectedWriter, leases, limits: agent };
 	const checkHello = createHelloCheck({ gaia });
+	// Watches on /intents (contract §1.11): activity of the loaded docs in a proactive AI mode, no writes.
+	const watchAccess = createWatchAccess({ gaia });
+	const watches = new WatchHub({
+		readDoc: watchAccess.readDoc,
+		findDocument,
+		loadedNames: () => server.documents.keys(),
+		view: buildDocView,
+		intervalMs: agent.activityIntervalMs,
+		logger
+	});
+	const watchOpener = new WatchOpener({
+		checkToken: watchAccess.checkToken,
+		hub: watches,
+		maxWatches: agent.watchSessions,
+		activityIntervalMs: agent.activityIntervalMs,
+		maxFrameBytes: agent.maxFrameBytes,
+		messagesPerSecond: agent.messagesPerSecond,
+		logger
+	});
 	const intents = new IntentEndpoint({
+		onWatch: (socket, message) => watchOpener.open(socket, message),
 		checkAccess: checkHello,
 		messagesPerSecond: agent.messagesPerSecond,
 		opener: new SessionOpener({
@@ -212,6 +235,10 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 					logger.error(`collab: ${documentName} agent access not re-checked (${error.message})`);
 				})
 				.then(() => pauseAgentWrites(documentName));
+			// Apart from the sessions' re-check, so a failure there does not keep the watches' modes old.
+			watches.recheck(documentName, reason).catch((error) => {
+				logger.error(`collab: ${documentName} watches not re-checked (${error.message})`);
+			});
 		}
 	});
 
@@ -297,6 +324,10 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 			versions.open(documentName, document);
 			watchNoteOrphans(document);
 			await saveMigration(documentName, document, socketId, context);
+			// Not awaited: the watches read the doc from Gaia without holding up its load.
+			watches.loaded(documentName).catch((error) => {
+				logger.error(`collab: ${documentName} not read for the watches (${error.message})`);
+			});
 		},
 
 		async connected({ documentName, socketId, context, connectionInstance }) {
@@ -358,12 +389,15 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 		},
 
 		async onDestroy() {
+			// Watches first: their sockets are still open, so they get `stopped`.
+			watches.closeAll();
 			intents.closeAll();
 		},
 
 		async afterUnloadDocument({ instance, documentName }) {
 			// The sessions read and write the document they opened on, so they end with it.
 			intents.unloaded(documentName, instance.documents.get(documentName));
+			watches.unloaded(documentName);
 			if (instance.documents.has(documentName)) {
 				return;
 			}

@@ -18,7 +18,9 @@ const DEFAULT_AGENT_LIMITS = Object.freeze({
 	maxOpenStreams: 2,
 	maxLeases: 5,
 	feedIntervalMs: 250,
-	feedBufferBytes: 1048576
+	feedBufferBytes: 1048576,
+	watchSessions: 4,
+	activityIntervalMs: 2000
 });
 
 /**

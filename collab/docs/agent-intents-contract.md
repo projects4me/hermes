@@ -38,6 +38,8 @@ The first frame must be `hello`, within 5 s of the upgrade, else close `4401 hel
 
 The token travels in the first frame, not in the URL, so it never reaches access logs. It is never logged.
 
+Instead of `hello`, the first frame may be `watch` (§1.11): a connection that only hears of activity on docs.
+
 ### 1.2 Authentication: who the agent is and who it acts for
 
 - **Service identity.** The token is the agent's own Gaia token: the token of the agent user, obtained by Ares
@@ -366,10 +368,50 @@ it is accepted. The long-term record is `Docassist`.
 | `COLLAB_LEASE_EDITS` | `5` | Person edits that end a lease |
 | `COLLAB_FEED_INTERVAL_MS` | `250` | Least time between two `changes` to one session |
 | `COLLAB_FEED_BUFFER_BYTES` | `1048576` | Queued feed that triggers a resync `snapshot` |
+| `COLLAB_WATCH_SESSIONS` | `4` | Open watches on the server (§1.11) |
+| `COLLAB_ACTIVITY_INTERVAL_MS` | `2000` | Least time between two `activity` pings for one doc (§1.11) |
 
 Batching: one `propose` is one Yjs transaction; stream updates are applied at most every `COLLAB_STREAM_APPLY_MS`
 as one transaction each. People receive them as ordinary Yjs updates. They schedule saves like any edit (README
 "Persistence"); they do not count against a person's `COLLAB_MAX_UPDATES_PER_SECOND`.
+
+### 1.11 Watch: activity on docs in a proactive AI mode (D-035)
+
+A service (Clio in Ares, for its proactive mode) learns that a doc has activity without opening a session. Its
+first frame on `/intents`, within 5 s, is:
+
+```json
+{"type": "watch", "protocolVersion": 1, "token": "<service token>"}
+```
+
+- **Token.** The service's own Gaia token (the `ares` service client, Gaia rbac D-066). The server checks it with
+  `GET /api/v1/doc?limit=1`: a refusal is `unauthenticated`, close `4401`. A missing token is `unauthenticated`,
+  another `protocolVersion` is `protocol_version` (`4409`), more than `COLLAB_WATCH_SESSIONS` watches on the server
+  `too_many_sessions` (`4429`; the token is checked first, so only accepted watches count). On success:
+
+  ```json
+  {"type": "watching", "watchId": "w_…", "activityIntervalMs": 2000}
+  ```
+
+- **Docs.** A watch hears only of loaded docs (a person is connected). The server reads each one with the watch's
+  token, `GET /api/v1/doc/<docId>`, when the doc loads, when the watch opens, on every access re-check (§1.2
+  "While connected") and every 5 minutes while the watch is open. A refused read means nothing is sent for that doc; a read Gaia cannot answer keeps what the
+  watch knew. `aiMode` comes from that read (`asked` when the doc has none).
+- **Activity.** For a doc whose `aiMode` is `mine` or `everywhere`, when a person's update changed the accepted view
+  (a block's accepted view or its position), at most one per `COLLAB_ACTIVITY_INTERVAL_MS` per doc:
+
+  ```json
+  {"type": "activity", "docId": "<Doc id>", "projectId": "<Project id>", "aiMode": "mine", "by": ["<user id>"],
+   "at": "2026-12-08T10:00:02.000Z"}
+  ```
+
+  `by` lists the people whose updates were in the batch. Agents' writes (origin `agent:`), restores and suggestions
+  that leave the accepted view are not activity. The ping carries no content: the agent opens a session (or the
+  read-only feed, ah-5439) to read the doc.
+- **No writes.** Every frame a watch sends is answered `error` `forbidden` (with its `ref`), within
+  `COLLAB_AGENT_MESSAGES_PER_SECOND`; a binary frame closes `4400`, a frame over `maxFrameBytes` `1009`, refusals for
+  10 s `4429`. The server ends a watch only when it stops (`stopped` `disconnected`, close `1001`); the service
+  reconnects after any close.
 
 ---
 
