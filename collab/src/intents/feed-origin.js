@@ -38,4 +38,18 @@ function classifyOrigin(origin, sessionId) {
 	return { kind: 'person', userId: userId === undefined || userId === null ? null : String(userId) };
 }
 
-module.exports = { AGENT_ORIGIN_PREFIX, classifyOrigin, isAgentOrigin };
+/**
+ * This function returns the person whose connection made a transaction.
+ *
+ * @method personIdOf
+ * @param {*} origin The Yjs transaction origin
+ * @returns {String|null} The user id, or null when no person's connection made it (an agent, a restore, the
+ *   server itself)
+ * @public
+ */
+function personIdOf(origin) {
+	const { kind, userId } = classifyOrigin(origin, null);
+	return kind === 'person' ? userId : null;
+}
+
+module.exports = { AGENT_ORIGIN_PREFIX, classifyOrigin, isAgentOrigin, personIdOf };

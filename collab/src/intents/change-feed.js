@@ -3,10 +3,12 @@
  * Yjs updates and sends the agent `changes`, coalesced to at most one per
  * `intervalMs`, with the origins of the batch. When the socket holds more than
  * `bufferBytes` unsent, the changes are dropped and a fresh `snapshot` follows
- * (with the next `seq`) once the socket has drained.
+ * (with the next `seq`) once the socket has drained. Each block upsert carries
+ * `by`: the people whose updates in the batch touched the block.
  */
 const { changesFrame, snapshotFrame } = require('./intent-messages');
 const { classifyOrigin } = require('./feed-origin');
+const { BatchEditors } = require('./batch-editors');
 const { diffViews, isEmptyDiff } = require('./view-diff');
 
 const ORIGIN_ORDER = Object.freeze(['person', 'self', 'agent', 'restore']);
@@ -34,6 +36,7 @@ class ChangeFeed {
 		this.timers = timers ?? { setTimeout, clearTimeout, now: () => Date.now() };
 		this.lastView = null;
 		this.origins = new Set();
+		this.editors = new BatchEditors(document);
 		this.timer = null;
 		this.lastSentAt = null;
 		this.resync = false;
@@ -49,6 +52,7 @@ class ChangeFeed {
 	 */
 	start(view) {
 		this.lastView = view;
+		this.editors.start();
 		this.document.on('update', this.listener);
 	}
 
@@ -60,6 +64,7 @@ class ChangeFeed {
 	 */
 	stop() {
 		this.document.off('update', this.listener);
+		this.editors.stop();
 		if (this.timer !== null) {
 			this.timers.clearTimeout(this.timer);
 			this.timer = null;
@@ -77,6 +82,28 @@ class ChangeFeed {
 			const wait = this.lastSentAt === null ? 0 : Math.max(0, this.lastSentAt + this.intervalMs - this.timers.now());
 			this.schedule(wait);
 		}
+	}
+
+	/**
+	 * @method clearBatch
+	 * @private
+	 */
+	clearBatch() {
+		this.origins.clear();
+		this.editors.clear();
+	}
+
+	/**
+	 * @method withEditors
+	 * @param {{blocks: Array<Object>}} diff
+	 * @returns {Object} The diff with `by` on every block upsert
+	 * @private
+	 */
+	withEditors(diff) {
+		const blocks = diff.blocks.map((change) => (change.op === 'upsert'
+			? { ...change, by: this.editors.of(change.blockId) }
+			: change));
+		return { ...diff, blocks };
 	}
 
 	/**
@@ -100,7 +127,7 @@ class ChangeFeed {
 		if (this.bufferedBytes() > this.bufferBytes) {
 			// A slow agent: drop what is queued (the diff is built later from the last view sent) and wait.
 			this.resync = true;
-			this.origins.clear();
+			this.clearBatch();
 			this.schedule(this.intervalMs);
 			return;
 		}
@@ -120,11 +147,13 @@ class ChangeFeed {
 		}
 		const diff = diffViews(this.lastView, current);
 		const origin = ORIGIN_ORDER.filter((kind) => this.origins.has(kind));
-		this.origins.clear();
-		this.lastView = current;
-		if (!isEmptyDiff(diff)) {
-			this.deliver(changesFrame(this.takeSeq(), origin, diff), current);
+		if (isEmptyDiff(diff)) {
+			this.clearBatch();
+			this.lastView = current;
+			return;
 		}
+		// `by` is read from the batch here; deliver clears the batch after.
+		this.deliver(changesFrame(this.takeSeq(), origin, this.withEditors(diff)), current);
 	}
 
 	/**
@@ -136,7 +165,7 @@ class ChangeFeed {
 	deliver(frame, current) {
 		this.lastView = current;
 		this.lastSentAt = this.timers.now();
-		this.origins.clear();
+		this.clearBatch();
 		this.send(frame);
 	}
 }

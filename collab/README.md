@@ -10,7 +10,7 @@ Dockerfile and compose service, and shares no code with it (ADR D-022 in `../doc
 - **Document name:** `doc:<docId>`, where `docId` is a Gaia `Doc` id. Any other name is refused.
 - **Token:** the client sends the user's Gaia OAuth access token as the Hocuspocus token.
 - **Editor content:** the Y.XmlFragment `default` of the Y.Doc (Tiptap Collaboration's default field). Other
-  shared types, such as a review `notes` map, are saved with the state but not rendered.
+  shared types, such as a review `notes` map and the `blockAuthors` map, are saved with the state but not rendered.
 
 ## Access
 
@@ -283,6 +283,10 @@ path **`/intents`**, one JSON text frame per message. The full contract is
 - **`note`** adds a Y.Map to the `notes` map, keyed by a new id (`n_` + 12 characters, answered as `ok.noteId`),
   with the fields of §1.5. While a doc is loaded, an open note whose block leaves the doc becomes `orphaned`
   (`src/intents/note-orphans.js`, transaction origin `notes`).
+- **Block authors** (contract §1.7, D-037). While a doc is loaded, every update of a person's connection (with a
+  user id) adds that person to the authors of the blocks it touched, in the Y.Map `blockAuthors` (block id → user
+  ids in first-write order; `src/intents/block-authors.js`, transaction origin `authors`). Agents, restores and the
+  server's own transactions add no one. The feed's blocks carry `authors`; `changes` upserts also carry `by`.
 - **Leases** (contract §1.6, `src/intents/lease-book.js`, shared by every session; `lease-watcher.js` per
   session). `lease` answers `leaseId` and `editsLeft` (`COLLAB_LEASE_EDITS`); at most `COLLAB_AGENT_MAX_LEASES`
   per session. After every Yjs update the session's leases are judged (`lease-edits.js`): an update from a
