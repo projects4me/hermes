@@ -497,3 +497,49 @@ test('doc events reach a project member socket with a matching intent; unknown d
 	const unknown = await postEvent(baseUrl, envelope({ eventName: 'doc.content.changed' }));
 	assert.equal(unknown.status, 400);
 });
+
+test('chatroom.comment.created reaches only the participant user scope and is refused on the project (D-040)', async (t) => {
+	const hermes = createTestHermes(t, async (token) => {
+		if (token === 'user-a') return { actorType: 'user', expiresAt: TOKEN_EXPIRES_AT, userId: 'user-1', projectIds: ['project-1'] };
+		if (token === 'user-b') return { actorType: 'user', expiresAt: TOKEN_EXPIRES_AT, userId: 'user-2', projectIds: ['project-1'] };
+		return null;
+	});
+	const { baseUrl } = await listen(hermes);
+	const socketA = await connectClient(t, baseUrl, 'user-a');
+	const socketB = await connectClient(t, baseUrl, 'user-b');
+
+	const ackA = await socketA.emitWithAck('intents:set', {
+		protocolVersion: 1,
+		revision: 0,
+		intents: [{ projectId: 'user:user-1', eventName: 'chatroom.comment.created' }]
+	});
+	assert.equal(ackA.accepted.length, 1);
+	assert.equal(ackA.rejected.length, 0);
+
+	const ackOther = await socketB.emitWithAck('intents:set', {
+		protocolVersion: 1,
+		revision: 0,
+		intents: [
+			{ projectId: 'user:user-1', eventName: 'chatroom.comment.created' },
+			{ projectId: 'project-1', eventName: 'chatroom.comment.created' }
+		]
+	});
+	assert.equal(ackOther.accepted.length, 0);
+	assert.equal(ackOther.rejected.length, 2);
+
+	const received = once(socketA, 'domain:event');
+	const response = await postEvent(baseUrl, {
+		schemaVersion: 1,
+		eventId: 'chatroom-comment-1',
+		eventName: 'chatroom.comment.created',
+		occurredAt: '2026-12-11T10:00:00Z',
+		projectId: 'user:user-1',
+		resource: { type: 'chatroom', id: 'room-1' },
+		actorId: 'user-2',
+		changes: {},
+		meta: { projectId: 'project-1' }
+	});
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).subscribers, 1);
+	assert.equal((await received).eventId, 'chatroom-comment-1');
+});

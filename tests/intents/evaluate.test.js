@@ -341,3 +341,36 @@ test('a user-scoped event is refused when the socket has no user id', () => {
 		assert.equal(result.ack.accepted.length, 0, String(userId));
 	}
 });
+
+const CHATROOM_EVENTS = [
+	'chatroom.created',
+	'chatroom.updated',
+	'chatroom.comment.created',
+	'chatroom.comment.updated',
+	'chatroom.comment.deleted'
+];
+
+test('chatroom event intents are accepted on the own user scope (D-040)', () => {
+	for (const eventName of CHATROOM_EVENTS) {
+		const result = evaluateOne({ projectId: 'user:user-1', eventName }, ['p1'], 'user-1');
+		assert.equal(result.ack.accepted.length, 1, eventName);
+		assert.deepEqual([...result.nextState.rooms], [compositeRoom('user:user-1', eventName)]);
+	}
+});
+
+test('chatroom event intents are refused on a project scope, even for a member (D-040)', () => {
+	for (const eventName of CHATROOM_EVENTS) {
+		const result = evaluateOne({ projectId: 'p1', eventName }, ['p1'], 'user-1');
+		assert.equal(result.ack.accepted.length, 0, eventName);
+		assert.equal(result.ack.rejected[0].reason, 'project_not_authorized', eventName);
+	}
+});
+
+test('chatroom event intents are refused on another user\'s scope or without a user id (D-040)', () => {
+	for (const eventName of CHATROOM_EVENTS) {
+		const other = evaluateOne({ projectId: 'user:user-2', eventName }, ['p1'], 'user-1');
+		assert.equal(other.ack.rejected[0].reason, 'project_not_authorized', eventName);
+		const anonymous = evaluateOne({ projectId: 'user:undefined', eventName }, [], undefined);
+		assert.equal(anonymous.ack.accepted.length, 0, eventName);
+	}
+});
