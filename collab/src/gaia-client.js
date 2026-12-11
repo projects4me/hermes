@@ -277,7 +277,7 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 		 * @param {String} token
 		 * @param {String} requestId
 		 * @returns {Promise<{id: String, docId: String|null, agentUserId: String|null, requestedBy: String|null,
-		 *   status: String|null, finished: Boolean}|null>} The request, or null on 403 or 404
+		 *   kind: String|null, status: String|null, finished: Boolean}|null>} The request, or null on 403 or 404
 		 * @throws {GaiaError} On any other failure, or an answer without data
 		 * @public
 		 */
@@ -302,6 +302,7 @@ function createGaiaClient({ gaiaUrl, timeoutMs = 5000 }) {
 				docId: text(attributes.docId),
 				agentUserId: text(attributes.agentUserId),
 				requestedBy: text(attributes.requestedBy),
+				kind: text(attributes.kind),
 				status: text(attributes.status),
 				finished: text(attributes.dateFinished) !== null
 			};

@@ -85,6 +85,7 @@ Stateless Hocuspocus messages (`onStateless`), each a JSON string:
 | `{"type": "deleted"}` | The doc was deleted; the connection is closed right after. |
 | `{"type": "unsaved", "since": "2026-11-16T12:00:00.000Z"}` | Saving to Gaia has failed since `since`, for over 2 minutes. Also sent to clients that join while it lasts. |
 | `{"type": "saved"}` | Gaia took the changes again after an `unsaved`. |
+| `{"type": "suggestion.refused", "id": "s_…"}` | The server undid this connection's update because it removed an owner-only suggestion made for someone else (contract §2.3, D-039). The suggestion is back in the doc; only its `actedFor` may decide it. |
 | `{"type": "restored", "versionId": "<id>", "by": "<user id>"}` | The doc was restored to version `versionId` by that user (`by` is null if the server has no user id for the requester; see `restore` below). Sent to every client of the doc, the requester too. |
 
 The server does not take back updates it dropped while a connection was read-only, and the client does not send

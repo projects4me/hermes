@@ -11,6 +11,8 @@
  * - The session's own transactions (origin `agent:<id>`: `stream.cancel`, the
  *   end of a stream's lease or of the session) remove ids as `expired`.
  * - A restore rejects, by the requester.
+ * - In an owner-only session (D-039), an update of anyone but `actedFor`
+ *   decides nothing: OwnerOnlyGuard undoes it.
  * - Other server-side transactions decide nothing.
  */
 const { editorJson } = require('deltos');
@@ -28,7 +30,7 @@ class DecisionWatcher {
 	/**
 	 * @param {Object} options
 	 * @param {Y.Doc} options.document
-	 * @param {{id: String, requestId: String, actedFor: String}} options.record The session
+	 * @param {{id: String, requestId: String, actedFor: String, ownerOnly: Boolean}} options.record The session
 	 * @param {Function} options.report function({id, state, by, token, connection}) reports one outcome
 	 * @param {Number} [options.editWindowMs] How long an accept waits for the edit of an implicit accept
 	 * @param {{setTimeout: Function, clearTimeout: Function}} [options.timers]
@@ -79,7 +81,7 @@ class DecisionWatcher {
 			this.settleHeld(origin, after);
 			const now = ownedSuggestions(after, this.record.requestId);
 			// A person is an editor connection (it has a user id); other server-side transactions decide nothing.
-			if ((kind === 'person' && userId !== null) || kind === 'restore' || kind === 'self') {
+			if ((kind === 'person' && userId !== null && this.mayDecide(userId)) || kind === 'restore' || kind === 'self') {
 				for (const { id, state } of decisionsBetween(this.owned, now, after)) {
 					this.decide({ id, state, kind, userId, origin, after });
 				}
@@ -88,6 +90,16 @@ class DecisionWatcher {
 		} catch (error) {
 			this.logger.error(`collab: suggestion decisions not read (${error.name})`);
 		}
+	}
+
+	/**
+	 * @method mayDecide
+	 * @param {String} userId A person
+	 * @returns {Boolean} Whether that person's update may decide the session's suggestions (§2.3)
+	 * @private
+	 */
+	mayDecide(userId) {
+		return this.record.ownerOnly !== true || userId === this.record.actedFor;
 	}
 
 	/**

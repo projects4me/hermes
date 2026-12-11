@@ -63,7 +63,7 @@ test('insertBlocks adds one proposed block of op insert holding the content, wit
 	const proposed = topLevel(ydoc)[1];
 	assert.equal(proposed.type, 'proposedBlock');
 	assert.deepEqual(proposed.attrs, {
-		blockId: ok.blockIds[0], op: 'insert', streaming: false, id: ok.suggestionIds[0], reason: 'Adds the fields', ...ATTRIBUTION
+		blockId: ok.blockIds[0], op: 'insert', streaming: false, id: ok.suggestionIds[0], reason: 'Adds the fields', ...ATTRIBUTION, ownerOnly: false
 	});
 	assert.deepEqual(proposed.content.map((node) => node.content[0].text), ['New one', 'New two']);
 	const ids = proposed.content.map((node) => node.attrs.blockId);
@@ -94,8 +94,8 @@ test('replaceText marks the range deleted and inserts the text after it, with on
 	assert.deepEqual(runs.map((run) => [run.text, (run.marks || []).map((mark) => mark.type)]), [
 		['Contacts are', []], ['kept', ['suggestionDelete']], ['stored', ['suggestionInsert']]
 	]);
-	// y-prosemirror leaves out attributes that are null.
-	assert.deepEqual({ reason: null, ...runs[1].marks[0].attrs }, { id, reason: null, ...ATTRIBUTION });
+	// y-prosemirror leaves out attributes that are null; deltos sets ownerOnly false on an asked suggestion.
+	assert.deepEqual({ reason: null, ...runs[1].marks[0].attrs }, { id, reason: null, ...ATTRIBUTION, ownerOnly: false });
 	assert.equal(runs[2].marks[0].attrs.id, id);
 	assert.equal(buildDocView(ydoc).blocks[0].hash, before.hash, 'the agent\'s own suggestion never makes its read set stale');
 });
@@ -294,4 +294,21 @@ test('notes already orphaned when a doc loads are marked at once', () => {
 	ydoc.getXmlFragment(EDITOR_FIELD).delete(0, 1);
 	watchNoteOrphans(ydoc);
 	assert.equal(ydoc.getMap('notes').get(id).get('state'), 'orphaned');
+});
+
+test('a proactive session\'s suggestions and notes carry ownerOnly (D-039)', () => {
+	const ydoc = sampleDoc();
+	const session = { ...SESSION, ownerOnly: true };
+	const { propose: proposeHandler, note } = handlers();
+	const ok = proposeHandler({ session, document: ydoc, message: { type: 'propose', ref: 'p1', readSet: readSetOf(ydoc), changes: [
+		{ op: 'insertBlocks', after: 'p00000000001', content: [newParagraph('New')] },
+		{ op: 'replaceText', blockId: 'p00000000002', from: 0, to: 6, text: 'Other' }
+	] } });
+	note({ session, document: ydoc, message: { type: 'note', ref: 'n1', readSet: readSetOf(ydoc, 'p00000000003'), blockId: 'p00000000003', text: 'Check this' } });
+	const [, proposed, replaced] = topLevel(ydoc);
+	assert.equal(proposed.attrs.ownerOnly, true);
+	assert.deepEqual(replaced.content.map((node) => node.marks[0].attrs.ownerOnly), [true, true]);
+	assert.equal(ok.suggestionIds.length, 2);
+	const [noteEntry] = [...ydoc.getMap('notes').values()];
+	assert.equal(noteEntry.get('ownerOnly'), true);
 });

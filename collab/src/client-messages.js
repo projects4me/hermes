@@ -133,7 +133,21 @@ function restoredMessage(versionId, by) {
 	return JSON.stringify({ type: 'restored', versionId: String(versionId), by: by == null ? null : String(by) });
 }
 
+/**
+ * This function returns the message telling a person that the server undid
+ * their decision on an owner-only suggestion made for someone else (§2.3).
+ *
+ * @method suggestionRefusedMessage
+ * @param {String} id The suggestion id
+ * @returns {String} JSON
+ * @public
+ */
+function suggestionRefusedMessage(id) {
+	return JSON.stringify({ type: 'suggestion.refused', id: String(id) });
+}
+
 module.exports = {
 	CLOSE_EVENTS, accessMessage, deletedMessage, unsavedMessage, savedMessage, schemaMessage,
-	versionNamedMessage, versionFailedMessage, restoreDoneMessage, restoreFailedMessage, restoredMessage
+	versionNamedMessage, versionFailedMessage, restoreDoneMessage, restoreFailedMessage, restoredMessage,
+	suggestionRefusedMessage
 };

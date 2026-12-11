@@ -56,7 +56,9 @@ On `hello` the server calls Gaia with the agent's token, as for a person (README
    be denied (no row allows, as for a person: README "Access").
 2. `GET /api/v1/doc/<docId>`: 401, 403 or 404 refuse. A `locked` doc refuses (`doc_locked`).
 3. `GET /api/v1/docassist/<requestId>`: it must exist, have `docId` equal to `docId`, name this agent user as its
-   agent, and be in an open state (not finished, failed or cancelled). Otherwise `request_mismatch`.
+   agent, and be in an open state (not finished, failed or cancelled). Otherwise `request_mismatch`. Its `kind`
+   decides whether the session's suggestions are owner-only: `proactive` makes them so (§2.2, D-039); any other
+   kind (asked runs) leaves them decidable by any writer.
 
 It then checks, in the server:
 
@@ -500,6 +502,11 @@ holds today's schema plus the parts below. The collab server implements §2.4 si
 Unchanged from today: `id`, `source`, `authorId`, `actedFor`, `requestId`, `reason`, `createdAt`, rendered as
 `data-suggestion-id` and `data-suggestion-<name in lower case>`. The proposed block carries the same set.
 
+`ownerOnly` (boolean, default `false`, Deltos ≥ `dfb0641`): rendered as `data-owner-only="true"` and left out when
+`false`. A session of a `proactive` Docassist request (§1.2 step 3) sets `ownerOnly: true` on every suggestion mark,
+proposed block and note it writes; sessions of other requests leave it out. An owner-only suggestion can be decided
+only by its `actedFor` (§2.3 "Who"). On a note it is informational: the server enforces nothing for notes.
+
 ### 2.3 Proposed block and how it coexists with the marks
 
 **Node** `proposedBlock`:
@@ -529,6 +536,13 @@ transaction:
 
 - **Who.** A person whose connection is not read-only, in the editor. An agent has no accept or reject message.
   The resulting edit is saved with that person's token (Gaia Docs D-007) and is refused while the doc is locked.
+  An **owner-only** suggestion (§2.2) can be decided only by its `actedFor`. When a person's update removes the id
+  of an owner-only suggestion made for someone else (an accept, a reject, an implicit accept, deleting the text or
+  blocks around it), the server undoes that whole update right away and sends that connection
+  `{"type": "suggestion.refused", "id": "s_…"}` for each such id. The undo reaches every client like any edit, so
+  the person's editor shows the suggestion again. The removal decides nothing: no outcome, no `suggestion` frame,
+  no Gaia record. The editor should not offer accept and reject on such a suggestion to anyone but `actedFor`; the
+  server check is the backstop. Restores (§3.2) and the server's own removals (`expired`) are not refused.
 - **A streaming proposed block** can be rejected (the agent is told and stops writing, Clio's Stop) but not
   accepted until `streaming` is `false`.
 - **Implicit accept.** When a person edits the content of a finished (`streaming: false`) insert suggestion (text
@@ -556,7 +570,8 @@ transaction:
   the server judges it in an update of its own. An id that leaves through a restore (§3.2) is `rejected`, by the
   requester. Ids removed by the server itself in the session's own transactions (`stream.cancel`, `stream.end`
   with no content, a stream's lease ending, `stop`, the session ending, §1.5–1.6) are `expired`, by no one
-  (`by: null`); a person's reject, Clio's Stop included, stays `rejected`.
+  (`by: null`); a person's reject, Clio's Stop included, stays `rejected`. A removal of an owner-only suggestion
+  by someone other than its `actedFor` is undone and judged as nothing (see "Who").
 - **Outcomes.**
 
   | Outcome | When | `by` | Recorded with the token of |

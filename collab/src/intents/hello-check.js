@@ -13,6 +13,9 @@ const { aiModeOf, PROACTIVE_MODES } = require('./ai-mode');
 const REFUSED_STATUSES = new Set([401, 403, 404]);
 const CLOSED_ASSIST_STATUSES = new Set(['done', 'failed', 'cancelled']);
 
+/** The Docassist kind of a run Clio started on its own (D-039): its suggestions are owner-only. */
+const PROACTIVE_KIND = 'proactive';
+
 /**
  * This function calls Gaia and turns its refusals into an IntentError.
  *
@@ -75,14 +78,16 @@ async function checkReader(gaia, { token, docId }) {
  * @method createHelloCheck
  * @param {Object} options
  * @param {Object} options.gaia Gaia client (createGaiaClient)
- * @returns {Function} Async function(hello) → `{userId, docId, projectId, requestId, actedFor}`
+ * @returns {Function} Async function(hello) → `{userId, docId, projectId, requestId, actedFor, ownerOnly}`;
+ *   `ownerOnly` is true for a proactive request (D-039)
  * @public
  */
 function createHelloCheck({ gaia }) {
 	/**
 	 * @method checkHello
 	 * @param {Object} hello From parseHello
-	 * @returns {Promise<{userId: String, docId: String, projectId: String, requestId: String, actedFor: String}>}
+	 * @returns {Promise<{userId: String, docId: String, projectId: String, requestId: String, actedFor: String,
+	 *   ownerOnly: Boolean}>}
 	 * @throws {IntentError} `unauthenticated`, `forbidden`, `doc_locked`, `request_mismatch` or `internal`
 	 * @private
 	 */
@@ -92,7 +97,7 @@ function createHelloCheck({ gaia }) {
 		if (!matches(assist, { docId, userId })) {
 			throw new IntentError('request_mismatch', 'Request is not an open request of this agent on this doc');
 		}
-		return { userId, docId, projectId, requestId, actedFor: assist.requestedBy };
+		return { userId, docId, projectId, requestId, actedFor: assist.requestedBy, ownerOnly: assist.kind === PROACTIVE_KIND };
 	};
 }
 

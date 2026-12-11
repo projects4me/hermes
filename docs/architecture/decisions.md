@@ -398,6 +398,17 @@ are out of scope here.
 
 ---
 
+### D-039 — Proactive suggestions are decided only by the person they were made for
+
+| | |
+|---|---|
+| Status | Accepted (ah-5442, a request from A Ares, idea "Design", adapted); amends the agent intents contract (D-027) §1.2, §2.2 and §2.3, protocol version 1 |
+| Decision | On `hello` the server reads the Docassist row's `kind` (already fetched in §1.2 step 3). A `proactive` request makes the session **owner-only**: every suggestion mark, proposed block and note it writes carries `ownerOnly: true` (Deltos pinned to `dfb0641`, which adds the attribute); asked requests are unchanged. While a doc is loaded, the server watches every transaction of a person's connection: when it removes the id of an owner-only suggestion and that person is not the suggestion's `actedFor`, the server undoes that whole transaction at once (a Yjs `UndoManager` on the editor fragment that tracks only the transaction in hand) and sends that connection `{"type": "suggestion.refused", "id"}` per id. The removal decides nothing: the decision watcher of an owner-only session ignores updates of anyone but `actedFor`, so no outcome is sent to the agent or recorded in Gaia. The owner decides as before. Restores, and the server's and agents' own transactions, are not refused. |
+| Rationale | A proactive suggestion answers one person's edit (Ares D-002): only that person knows whether it fits, and an outcome recorded by someone else would teach Clio from the wrong person. The editor hides the controls, but the Y.Doc is shared, so the server is the one place that can enforce it. An undo is a normal Yjs update, so every replica, the refused person's included, converges on the restored state with no new sync message. Adapted from the request: (1) the whole update is undone, not only the suggestion: the editor commits every accept or reject in a transaction of its own, so this is exact for decisions, and an edit that deletes around a suggestion is undone whole rather than partly; (2) Deltos is pinned to the merge commit `dfb0641` because it has no tag after `v1.0.0`; (3) on notes `ownerOnly` is informational, as notes have no decision the server judges. |
+| Implications | A writer who is not `actedFor` and selects across an owner-only suggestion and deletes loses the whole deletion; the editor (Prometheus) should keep its decision controls and edits of owner-only content to `actedFor`. A modified client could still clear `ownerOnly` or change `actedFor` on a mark without removing the id: refusing person updates to suggestion attributes is a hardening follow-up, like `blockAuthors` and `notes` in D-037. The refused person still becomes an author of the touched blocks (D-037 records the update before the undo). The guard reads the doc only on transactions that change the editor fragment and, for a person's, only while the doc holds owner-only suggestions. Modules: `owner-only-guard.js` (started on load), `hello-check.js` (`ownerOnly` from `kind`), `session-registry.js` (the record), `attribution.js` (the attribute), `decision-watcher.js` (`mayDecide`), `client-messages.js` (`suggestion.refused`), `gaia-client.js` (`kind`). |
+
+---
+
 ### D-040 — Chat-room events ride only on each participant's user scope, never on a project
 
 | | |
