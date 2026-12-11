@@ -31,16 +31,18 @@ class SessionRegistry {
 	 * @param {String} session.requestId
 	 * @param {String} session.userId The agent user
 	 * @param {String} session.actedFor The user the agent acts for
-	 * @returns {{id: String, documentName: String, requestId: String, userId: String, actedFor: String}|null}
+	 * @param {Boolean} [session.ownerOnly] Whether only `actedFor` may decide its suggestions (a proactive request, D-039)
+	 * @returns {{id: String, documentName: String, requestId: String, userId: String, actedFor: String,
+	 *   ownerOnly: Boolean}|null}
 	 *   The session record, or null when refused
 	 * @public
 	 */
-	reserve({ documentName, requestId, userId, actedFor }) {
+	reserve({ documentName, requestId, userId, actedFor, ownerOnly = false }) {
 		const sessions = this.docs.get(documentName) ?? new Map();
 		if (sessions.size >= this.sessionsPerDoc || [...sessions.values()].some((session) => session.requestId === requestId)) {
 			return null;
 		}
-		const record = Object.freeze({ id: randomUUID(), documentName, requestId, userId, actedFor });
+		const record = Object.freeze({ id: randomUUID(), documentName, requestId, userId, actedFor, ownerOnly });
 		sessions.set(record.id, record);
 		this.docs.set(documentName, sessions);
 		return record;

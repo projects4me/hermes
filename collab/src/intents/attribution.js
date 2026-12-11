@@ -54,20 +54,21 @@ function newNoteId(taken) {
 
 /**
  * This function returns the attribution of something a session writes
- * (§1.8): every field is set by the server, except `reason`.
+ * (§1.8): every field is set by the server, except `reason`. A session of a
+ * proactive request adds `ownerOnly: true` (§2.2, D-039); others leave it out.
  *
  * @method agentAttribution
  * @param {Object} options
  * @param {String} options.id Suggestion or note id
- * @param {{userId: String, actedFor: String, requestId: String}} options.session The session record
+ * @param {{userId: String, actedFor: String, requestId: String, ownerOnly: Boolean}} options.session The session record
  * @param {String|null} [options.reason]
  * @param {Date} options.now
  * @returns {{id: String, source: String, authorId: String, actedFor: String, requestId: String, reason: String|null,
- *   createdAt: String}}
+ *   createdAt: String, ownerOnly: (true|undefined)}}
  * @public
  */
 function agentAttribution({ id, session, reason = null, now }) {
-	return {
+	const attribution = {
 		id,
 		source: 'agent',
 		authorId: session.userId,
@@ -76,6 +77,7 @@ function agentAttribution({ id, session, reason = null, now }) {
 		reason,
 		createdAt: now.toISOString()
 	};
+	return session.ownerOnly === true ? { ...attribution, ownerOnly: true } : attribution;
 }
 
 /**

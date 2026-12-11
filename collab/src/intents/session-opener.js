@@ -58,7 +58,8 @@ class SessionOpener {
 			documentName,
 			requestId: identity.requestId,
 			userId: identity.userId,
-			actedFor: identity.actedFor
+			actedFor: identity.actedFor,
+			ownerOnly: identity.ownerOnly === true
 		});
 		if (!record) {
 			throw new IntentError('too_many_sessions', 'Too many agent sessions on this doc, or one for this request');
