@@ -52,12 +52,18 @@ const EVENT_ALLOWLIST = Object.freeze([
 	'user.access.changed',
 	'user.mentioned',
 	'workflow.run.finished',
-	'search.semantic.changed'
+	'search.semantic.changed',
+	'chatroom.created',
+	'chatroom.updated',
+	'chatroom.comment.created',
+	'chatroom.comment.updated',
+	'chatroom.comment.deleted'
 ]);
 
 /**
  * Events that are user-scoped. Their projectId must be 'user:<userId>' rather
- * than a project id from the member list.
+ * than a project id from the member list. The chatroom.* events (direct and
+ * group threads) are user-scoped only, never sent to a project (D-040).
  *
  * @property USER_SCOPED_EVENTS
  * @type Set<String>
@@ -67,7 +73,12 @@ const USER_SCOPED_EVENTS = new Set([
 	'notification.created',
 	'workflow.agent.run.requested',
 	'user.access.changed',
-	'user.mentioned'
+	'user.mentioned',
+	'chatroom.created',
+	'chatroom.updated',
+	'chatroom.comment.created',
+	'chatroom.comment.updated',
+	'chatroom.comment.deleted'
 ]);
 
 /**

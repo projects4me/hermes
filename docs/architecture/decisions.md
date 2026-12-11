@@ -398,6 +398,17 @@ are out of scope here.
 
 ---
 
+### D-040 — Chat-room events ride only on each participant's user scope, never on a project
+
+| | |
+|---|---|
+| Status | Accepted (ah-5498, follows Gaia live-updates D-014 / agaia-5469); amends D-009, protocol version 1. D-039 is reserved by the open ah-5442 (hermes#47) |
+| Decision | `EVENT_ALLOWLIST` and `USER_SCOPED_EVENTS` (`src/contract/names.js`) carry `chatroom.created`, `chatroom.updated`, `chatroom.comment.created`, `chatroom.comment.updated` and `chatroom.comment.deleted`. They are user-scoped only, not in `DUAL_SCOPED_EVENTS`: an intent is accepted on `user:<socketUserId>` alone; a project id (even one the socket is a member of), another user's scope, the runtimes scope and service scopes are refused with `project_not_authorized`, and a socket without a user id has no user scope (D-038). Runtime and service sockets may not take these events. `/publish` accepts them like the other user-scoped events (it checks only the runtimes and service scopes) and delivers them to the sockets subscribed on that user scope. No envelope field or room format changes. |
+| Rationale | Gaia publishes the events of direct and group threads (`Chatroom`) once per live participant to `user:<id>`, never to the project (Gaia D-014), because a chat room is readable by its participants only; a project-scope subscription would let any project member's socket receive them. Separate names keep them apart from the dual-scoped `conversation.*` events of discussion and vote rooms (D-038), which are unchanged. |
+| Implications | Gaia's event registry marks these events `scopes: ['user']`, so `scripts/check-event-registry.js` against Gaia dev passes again (it failed on every Hermes PR since agaia-5469 merged). Prometheus subscribes to them on its own `user:` scope only (aprom-5477, People view) and filters by `meta.projectId`. Leaving or deleting a room publishes nothing yet (Gaia D-014). Adding an event to the set is an ADR entry plus a test. |
+
+---
+
 ## Open questions
 
 - Replace `projectId: "user:…"` with a real `scope` field (requires Gaia + Prometheus).

@@ -43,7 +43,12 @@ test('event allowlist is the exact approved contract', () => {
 		'user.access.changed',
 		'user.mentioned',
 		'workflow.run.finished',
-		'search.semantic.changed'
+		'search.semantic.changed',
+		'chatroom.created',
+		'chatroom.updated',
+		'chatroom.comment.created',
+		'chatroom.comment.updated',
+		'chatroom.comment.deleted'
 	]);
 });
 
@@ -52,7 +57,12 @@ test('user-scoped events are the exact approved set', () => {
 		'notification.created',
 		'workflow.agent.run.requested',
 		'user.access.changed',
-		'user.mentioned'
+		'user.mentioned',
+		'chatroom.created',
+		'chatroom.updated',
+		'chatroom.comment.created',
+		'chatroom.comment.updated',
+		'chatroom.comment.deleted'
 	]);
 });
 
@@ -105,5 +115,15 @@ test('dual-scoped events are the conversation events, none of them user-only (D-
 	for (const name of DUAL_SCOPED_EVENTS) {
 		assert.equal(EVENT_ALLOWLIST.includes(name), true, name);
 		assert.equal(USER_SCOPED_EVENTS.has(name), false, name);
+	}
+});
+
+test('chatroom events are user-scoped only: not dual, runtime or service scoped (D-040)', () => {
+	for (const name of ['chatroom.created', 'chatroom.updated', 'chatroom.comment.created', 'chatroom.comment.updated', 'chatroom.comment.deleted']) {
+		assert.equal(EVENT_ALLOWLIST.includes(name), true, name);
+		assert.equal(USER_SCOPED_EVENTS.has(name), true, name);
+		assert.equal(DUAL_SCOPED_EVENTS.has(name), false, name);
+		assert.equal(RUNTIME_SCOPED_EVENTS.has(name), false, name);
+		assert.equal(isServiceScopedEvent(name), false, name);
 	}
 });
