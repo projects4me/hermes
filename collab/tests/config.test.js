@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { loadConfig, DEV_SECRET } = require('../src/config');
 const { DEFAULT_AGENT_LIMITS } = require('../src/intents/agent-limits');
 
-const LIMITS = { maxUpdateBytes: 512 * 1024, maxUpdatesPerSecond: 60 };
+const LIMITS = { maxUpdateBytes: 512 * 1024, maxUpdatesPerSecond: 60, maxWriteBytes: 1024 * 1024 };
 
 test('GAIA_URL is required and loses its trailing slash; the port defaults to 1234', () => {
 	assert.deepEqual(loadConfig({ GAIA_URL: 'http://gaia:8080/' }), {
@@ -28,11 +28,13 @@ test('allowed origins and limits are read from the environment', () => {
 		GAIA_URL: 'http://gaia',
 		COLLAB_ALLOWED_ORIGINS: ' http://a.test , http://b.test,',
 		COLLAB_MAX_UPDATE_BYTES: '1024',
-		COLLAB_MAX_UPDATES_PER_SECOND: '10'
+		COLLAB_MAX_UPDATES_PER_SECOND: '10',
+		COLLAB_MAX_WRITE_BYTES: '2048'
 	});
 	assert.deepEqual(config.allowedOrigins, ['http://a.test', 'http://b.test']);
-	assert.deepEqual(config.limits, { maxUpdateBytes: 1024, maxUpdatesPerSecond: 10 });
+	assert.deepEqual(config.limits, { maxUpdateBytes: 1024, maxUpdatesPerSecond: 10, maxWriteBytes: 2048 });
 	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_MAX_UPDATE_BYTES: '0' }), /COLLAB_MAX_UPDATE_BYTES/);
+	assert.throws(() => loadConfig({ GAIA_URL: 'http://gaia', COLLAB_MAX_WRITE_BYTES: '-1' }), /COLLAB_MAX_WRITE_BYTES/);
 });
 
 test('COLLAB_VERSION_IDLE_MS is read from the environment and must be a positive integer', () => {

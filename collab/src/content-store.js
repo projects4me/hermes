@@ -202,14 +202,51 @@ class ContentStore {
 	}
 
 	/**
+	 * This function makes a change and saves it, rendered, with one token
+	 * only (an API client's content write, ADR D-041), in the doc's save
+	 * queue: no other save of the doc runs between the change and its save,
+	 * and when Gaia does not take it, `revert` runs before the next one, so
+	 * no other writer's token ever saves it.
+	 *
+	 * @method saveChange
+	 * @param {String} documentName A loaded doc
+	 * @param {Y.Doc} ydoc
+	 * @param {Object} options
+	 * @param {String} options.token The only token the save is made with
+	 * @param {Function} options.change Makes the change; what it throws is thrown, nothing saved
+	 * @param {Function} options.revert Takes the change back after a failed save
+	 * @returns {Promise<void>}
+	 * @throws {Error} From `change`, or Gaia's error (with `status`) after `revert`
+	 * @public
+	 */
+	saveChange(documentName, ydoc, { token, change, revert }) {
+		const entry = this.docs.get(documentName);
+		if (!entry) {
+			return Promise.reject(new Error('doc not loaded'));
+		}
+		const run = entry.queue.then(async () => {
+			change();
+			try {
+				await this.write(entry, ydoc, true, token);
+			} catch (error) {
+				revert();
+				throw error;
+			}
+		});
+		entry.queue = run.catch(() => null);
+		return run;
+	}
+
+	/**
 	 * @method write
 	 * @param {Object} entry
 	 * @param {Y.Doc} ydoc
 	 * @param {Boolean} render
+	 * @param {String} [token] Write with this token only, throwing Gaia's error; any writer's by default
 	 * @returns {Promise<Boolean>}
 	 * @private
 	 */
-	async write(entry, ydoc, render) {
+	async write(entry, ydoc, render, token) {
 		const state = Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString('base64');
 		const stateChanged = state !== entry.savedState;
 		const renderChanged = render && state !== entry.renderedState;
@@ -220,7 +257,9 @@ class ContentStore {
 		if (renderChanged) {
 			Object.assign(attributes, this.rendered(entry, ydoc));
 		}
-		if (!(await this.writeWithAnyWriter(entry, attributes))) {
+		if (token !== undefined) {
+			entry.contentId = await upsertContent(this.gaia, token, entry, attributes);
+		} else if (!(await this.writeWithAnyWriter(entry, attributes))) {
 			return false;
 		}
 		entry.savedState = state;

@@ -74,6 +74,19 @@ function mayUpdate(permissions) {
 }
 
 /**
+ * This function decides whether `doccontent.update` is allowed: an API
+ * client's content write needs it (ADR D-041).
+ *
+ * @method mayWriteContent
+ * @param {{allows: Function}} permissions From permissionsOf() (permissions.js)
+ * @returns {Boolean}
+ * @public
+ */
+function mayWriteContent(permissions) {
+	return permissions.allows('doccontent.update');
+}
+
+/**
  * This function tells whether the doc is locked.
  *
  * @method isLocked
@@ -97,4 +110,4 @@ function documentNameOf(docId) {
 	return `doc:${docId}`;
 }
 
-module.exports = { parseDocumentName, documentNameOf, userIdOf, canOpen, canWrite, mayUpdate, isLocked };
+module.exports = { parseDocumentName, documentNameOf, userIdOf, canOpen, canWrite, mayUpdate, mayWriteContent, isLocked };

@@ -114,12 +114,13 @@ class VersionStore {
 	 * @method checkpoint
 	 * @param {String} documentName
 	 * @param {Y.Doc} ydoc
-	 * @param {String} requestId The Docassist id the session works for
+	 * @param {String|null} requestId The Docassist id the session works for; null for an API content write (D-041)
+	 * @param {String} [token] Write with this token only (an API content write's caller); any writer's by default
 	 * @returns {Promise<String|null>} The Docversion id; null when this doc is not open
 	 * @throws {Error} When Gaia fails or accepts no writer token
 	 * @public
 	 */
-	checkpoint(documentName, ydoc, requestId) {
+	checkpoint(documentName, ydoc, requestId, token) {
 		const entry = this.docs.get(documentName);
 		if (!entry || entry.ydoc !== ydoc) {
 			return Promise.resolve(null);
@@ -128,7 +129,7 @@ class VersionStore {
 			if (entry.lastVersionId !== null && encode(ydoc) === entry.lastState) {
 				return entry.lastVersionId;
 			}
-			return this.write(documentName, entry, ydoc, { kind: 'checkpoint', requestId });
+			return this.write(documentName, entry, ydoc, { kind: 'checkpoint', requestId, token });
 		});
 		entry.queue = run.catch(() => null);
 		return run;

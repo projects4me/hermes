@@ -1,5 +1,6 @@
 const { DEFAULT_MAX_UPDATE_BYTES, DEFAULT_MAX_UPDATES_PER_SECOND } = require('./update-limits');
 const { DEFAULT_AGENT_LIMITS } = require('./intents/agent-limits');
+const { DEFAULT_MAX_WRITE_BYTES } = require('./content-write/write-request');
 
 /** Environment variable of each agent session limit (contract §1.10). */
 const AGENT_LIMIT_VARIABLES = Object.freeze({
@@ -100,7 +101,8 @@ function loadConfig(env = process.env) {
 		allowedOrigins: String(env.COLLAB_ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
 		limits: {
 			maxUpdateBytes: positiveInteger(env, 'COLLAB_MAX_UPDATE_BYTES', DEFAULT_MAX_UPDATE_BYTES),
-			maxUpdatesPerSecond: positiveInteger(env, 'COLLAB_MAX_UPDATES_PER_SECOND', DEFAULT_MAX_UPDATES_PER_SECOND)
+			maxUpdatesPerSecond: positiveInteger(env, 'COLLAB_MAX_UPDATES_PER_SECOND', DEFAULT_MAX_UPDATES_PER_SECOND),
+			maxWriteBytes: positiveInteger(env, 'COLLAB_MAX_WRITE_BYTES', DEFAULT_MAX_WRITE_BYTES)
 		},
 		timings: {
 			versionIdleMs: positiveInteger(env, 'COLLAB_VERSION_IDLE_MS', DEFAULT_VERSION_IDLE_MS)
