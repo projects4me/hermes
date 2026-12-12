@@ -266,6 +266,39 @@ test('the last disconnect writes html and plainText and unloads the doc', OPTION
 	await waitFor(() => server.getDocumentsCount() === 0);
 });
 
+function writeDiagram(provider, source, blockId) {
+	const fragment = provider.document.getXmlFragment('default');
+	const diagram = new Y.XmlElement('diagram');
+	diagram.setAttribute('blockId', blockId);
+	diagram.setAttribute('language', 'mermaid');
+	const xmlText = new Y.XmlText();
+	xmlText.insert(0, source);
+	diagram.insert(0, [xmlText]);
+	fragment.insert(fragment.length, [diagram]);
+}
+
+test('a diagram block saves, renders html and plainText and is versioned like any block', OPTIONS, async (t) => {
+	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000 });
+	const writer = await connect(t, server, 'writer-a');
+	const source = 'graph TD; A-->B';
+
+	writeDiagram(writer, source, 'dddddddddddd');
+	await waitFor(() => contentRow(gaia)?.state);
+	await nameVersion(writer, 'With diagram');
+	writer.close();
+
+	await waitFor(() => contentRow(gaia).plainText?.includes(source));
+	assert.match(contentRow(gaia).html, /<pre[^>]*data-type="diagram"[^>]*data-language="mermaid"|<pre[^>]*data-language="mermaid"[^>]*data-type="diagram"/);
+	assert.match(contentRow(gaia).html, /dddddddddddd/);
+	const [version] = versionRows(gaia);
+	assert.equal(version.schemaVersion, 2);
+	const stored = gaia.versionStates.get(version.stateId).attributes;
+	const ydoc = new Y.Doc();
+	Y.applyUpdate(ydoc, Buffer.from(stored.state, 'base64'));
+	assert.match(ydoc.getXmlFragment('default').toString(), /<diagram/);
+	await waitFor(() => server.getDocumentsCount() === 0);
+});
+
 test('a Gaia failure keeps the server up and the final save retries until Gaia takes it', OPTIONS, async (t) => {
 	const logger = silentLogger();
 	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000, finalSaveRetryMs: [300, 300] }, logger);
@@ -536,8 +569,8 @@ test('every client is told the schema version on connect', OPTIONS, async (t) =>
 	const reader = await connect(t, server, 'reader');
 
 	await waitFor(() => writer.schemas.length > 0 && reader.schemas.length > 0);
-	assert.deepEqual(writer.schemas, [{ type: 'schema', version: 1 }]);
-	assert.deepEqual(reader.schemas, [{ type: 'schema', version: 1 }]);
+	assert.deepEqual(writer.schemas, [{ type: 'schema', version: 2 }]);
+	assert.deepEqual(reader.schemas, [{ type: 'schema', version: 2 }]);
 });
 
 test('a version 0 doc is migrated and saved once before it syncs; loading it again saves nothing', OPTIONS, async (t) => {
@@ -548,14 +581,14 @@ test('a version 0 doc is migrated and saved once before it syncs; loading it aga
 
 	assert.equal(gaia.writes().length, 1);
 	const saved = decoded(contentRow(gaia).state);
-	assert.equal(saved.getMap('meta').get('schemaVersion'), 1);
+	assert.equal(saved.getMap('meta').get('schemaVersion'), 2);
 	const ids = blockIdsOf(saved);
 	assert.equal(ids.length, 3);
 	assert.equal(new Set(ids).size, 3);
 	assert.equal(ids[0], 'aaaaaaaaaaaa');
 	assert.match(ids[1], /^[0-9a-z]{12}$/);
 	assert.deepEqual(blockIdsOf(writer.document), ids);
-	assert.equal(writer.document.getMap('meta').get('schemaVersion'), 1);
+	assert.equal(writer.document.getMap('meta').get('schemaVersion'), 2);
 
 	writer.close();
 	await waitFor(() => server.getDocumentsCount() === 0);
@@ -573,17 +606,17 @@ test('a migration loaded by a reader is saved when a writer joins', OPTIONS, asy
 
 	const reader = await connect(t, server, 'reader');
 	assert.equal(gaia.writes().length, 0);
-	assert.equal(reader.document.getMap('meta').get('schemaVersion'), 1);
+	assert.equal(reader.document.getMap('meta').get('schemaVersion'), 2);
 
 	await connect(t, server, 'writer-a');
 	await waitFor(() => gaia.writes().length === 1);
-	assert.equal(decoded(contentRow(gaia).state).getMap('meta').get('schemaVersion'), 1);
+	assert.equal(decoded(contentRow(gaia).state).getMap('meta').get('schemaVersion'), 2);
 });
 
 test('a doc written by a newer schema is refused with 4409 and never saved', OPTIONS, async (t) => {
 	const logger = silentLogger();
 	const { gaia, server } = await setup(t, FAST, logger);
-	const state = storedState(['aaaaaaaaaaaa', 'aaaaaaaaaaaa'], 2);
+	const state = storedState(['aaaaaaaaaaaa', 'aaaaaaaaaaaa'], 3);
 	gaia.addContent({ docId: 'doc-1', projectId: 'project-1', state });
 
 	const writer = await connect(t, server, 'writer-a', DOC, { waitForSync: false });
@@ -602,7 +635,7 @@ test('a doc written by a newer schema is refused with 4409 and never saved', OPT
 
 	assert.equal(gaia.writes().length, 0);
 	assert.equal(contentRow(gaia).state, state);
-	assert.ok(logger.errors.includes('collab: doc:doc-1 refused, schema version 2 is newer than 1'));
+	assert.ok(logger.errors.includes('collab: doc:doc-1 refused, schema version 3 is newer than 2'));
 });
 
 function versionRows(gaia) {
@@ -625,7 +658,7 @@ test('an auto version is taken after the idle time when the doc changed, and non
 	const state = gaia.versionStates.get(version.stateId).attributes;
 	assert.equal(version.kind, 'auto');
 	assert.equal(version.docId, 'doc-1');
-	assert.equal(version.schemaVersion, 1);
+	assert.equal(version.schemaVersion, 2);
 	assert.equal(state.byteSize, state.state.length);
 	const ydoc = new Y.Doc();
 	Y.applyUpdate(ydoc, Buffer.from(state.state, 'base64'));
@@ -920,10 +953,10 @@ test('restore refuses a reader, a locked doc, an unknown version, a version of a
 	const other = await connect(t, server, 'writer-a', 'doc:doc-2');
 	const otherVersion = await nameVersion(other);
 	const newer = new Y.Doc();
-	newer.getMap('meta').set('schemaVersion', 2);
+	newer.getMap('meta').set('schemaVersion', 3);
 	const newerState = Buffer.from(Y.encodeStateAsUpdate(newer)).toString('base64');
-	const tooNew = gaia.addVersion({ docId: 'doc-1', state: newerState, schemaVersion: 2 });
-	const tooNewInState = gaia.addVersion({ docId: 'doc-1', state: newerState, schemaVersion: 1 });
+	const tooNew = gaia.addVersion({ docId: 'doc-1', state: newerState, schemaVersion: 3 });
+	const tooNewInState = gaia.addVersion({ docId: 'doc-1', state: newerState, schemaVersion: 3 });
 	const before = gaia.versions.size;
 
 	request(reader, { type: 'restore', versionId: own, ref: 'a' });

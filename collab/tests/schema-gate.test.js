@@ -43,17 +43,53 @@ test('a version 0 state is migrated into the document in one update and left to 
 	const ids = blockIds(document);
 	assert.equal(new Set(ids).size, 3);
 	assert.equal(ids[0], 'aaaaaaaaaaaa');
-	assert.equal(document.getMap('meta').get('schemaVersion'), 1);
+	assert.equal(document.getMap('meta').get('schemaVersion'), 2);
 	assert.equal(gate.isRefused(DOC), false);
 	assert.equal(gate.takeUnsaved(DOC), true);
 	assert.equal(gate.takeUnsaved(DOC), false);
+});
+
+function codeState(schemaVersion) {
+	const ydoc = new Y.Doc();
+	const blocks = [['bbbbbbbbbbbb', 'Mermaid', 'graph TD; A-->B'], ['cccccccccccc', 'js', 'let a = 1;']].map(([blockId, language, source]) => {
+		const block = new Y.XmlElement('codeBlock');
+		block.setAttribute('blockId', blockId);
+		block.setAttribute('language', language);
+		const text = new Y.XmlText();
+		text.insert(0, source);
+		block.insert(0, [text]);
+		return block;
+	});
+	ydoc.getXmlFragment('default').insert(0, blocks);
+	ydoc.getMap('meta').set('schemaVersion', schemaVersion);
+	return Y.encodeStateAsUpdate(ydoc);
+}
+
+test('a version 1 state turns mermaid code blocks into diagrams once and leaves other code alone', () => {
+	const gate = new SchemaGate({ logger: silentLogger() });
+	const document = new Y.Doc();
+
+	assert.equal(gate.load(DOC, document, codeState(1)), 'migrated');
+
+	const [diagram, code] = document.getXmlFragment('default').toArray();
+	assert.equal(diagram.nodeName, 'diagram');
+	assert.equal(diagram.getAttribute('blockId'), 'bbbbbbbbbbbb');
+	assert.match(diagram.toString(), /graph TD; A-->B/);
+	assert.equal(code.nodeName, 'codeBlock');
+	assert.equal(document.getMap('meta').get('schemaVersion'), 2);
+	assert.equal(gate.takeUnsaved(DOC), true);
+	assert.equal(gate.takeUnsaved(DOC), false);
+
+	const reloaded = new Y.Doc();
+	assert.equal(gate.load('doc:doc-2', reloaded, Y.encodeStateAsUpdate(document)), 'current');
+	assert.equal(gate.takeUnsaved('doc:doc-2'), false);
 });
 
 test('a current state loads unchanged and needs no save', () => {
 	const gate = new SchemaGate({ logger: silentLogger() });
 	const document = new Y.Doc();
 
-	assert.equal(gate.load(DOC, document, state(['aaaaaaaaaaaa', 'bbbbbbbbbbbb'], 1)), 'current');
+	assert.equal(gate.load(DOC, document, state(['aaaaaaaaaaaa', 'bbbbbbbbbbbb'], 2)), 'current');
 
 	assert.deepEqual(blockIds(document), ['aaaaaaaaaaaa', 'bbbbbbbbbbbb']);
 	assert.equal(gate.takeUnsaved(DOC), false);
@@ -64,13 +100,13 @@ test('a newer state is refused and nothing of it reaches the document', () => {
 	const gate = new SchemaGate({ logger });
 	const document = new Y.Doc();
 
-	assert.equal(gate.load(DOC, document, state(['aaaaaaaaaaaa'], 2)), 'too_new');
+	assert.equal(gate.load(DOC, document, state(['aaaaaaaaaaaa'], 3)), 'too_new');
 
 	assert.equal(document.getXmlFragment('default').length, 0);
 	assert.equal(document.getMap('meta').size, 0);
 	assert.equal(gate.isRefused(DOC), true);
 	assert.equal(gate.takeUnsaved(DOC), false);
-	assert.deepEqual(logger.lines, ['collab: doc:doc-1 refused, schema version 2 is newer than 1']);
+	assert.deepEqual(logger.lines, ['collab: doc:doc-1 refused, schema version 3 is newer than 2']);
 
 	gate.forget(DOC);
 	assert.equal(gate.isRefused(DOC), false);

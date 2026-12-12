@@ -52,7 +52,7 @@ async function openSession({ port, docId, requestId, token }) {
 		ws.on('open', resolve);
 		ws.on('error', reject);
 	});
-	ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, schemaVersion: 1, docId, requestId, token }));
+	ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, schemaVersion: 2, docId, requestId, token }));
 	const next = async (predicate, timeoutMs = 10000) => {
 		const started = Date.now();
 		while (!frames.some(predicate)) {

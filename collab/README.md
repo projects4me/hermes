@@ -80,7 +80,7 @@ Stateless Hocuspocus messages (`onStateless`), each a JSON string:
 
 | Message | Meaning |
 |---|---|
-| `{"type": "schema", "version": 1}` | Sent to every client when it connects: the editor schema version the server holds the doc in (see Schema). An editor whose Deltos version differs should open the doc read-only and ask the user to reload. |
+| `{"type": "schema", "version": 2}` | Sent to every client when it connects: the editor schema version the server holds the doc in (see Schema). An editor whose Deltos version differs should open the doc read-only and ask the user to reload. |
 | `{"type": "access", "readOnly": true, "reason": "locked"}` | This connection's access changed. `reason` is the one Gaia sent (`locked`, `unlocked`, `deleted` or `access`). From `readOnly: true` on, the server drops this client's updates. |
 | `{"type": "deleted"}` | The doc was deleted; the connection is closed right after. |
 | `{"type": "unsaved", "since": "2026-11-16T12:00:00.000Z"}` | Saving to Gaia has failed since `since`, for over 2 minutes. Also sent to clients that join while it lasts. |
@@ -205,11 +205,11 @@ to a tag in `package.json`), which the Prometheus Docs editor uses too (Tiptap 2
   §2.3).
 
 **Version.** The state stores its schema version in the Y.Map `meta`, key `schemaVersion`; a state without it is
-version 0. Deltos' `SCHEMA_VERSION` (today 1) is the server's. When a doc with stored content is loaded
+version 0. Deltos' `SCHEMA_VERSION` (today 2) is the server's. When a doc with stored content is loaded
 (`src/schema-gate.js`, contract §2.4):
 
 - **Lower:** Deltos' migrations run in order on the stored state, in one Yjs transaction, before any client syncs
-  (0 → 1: every block gets a unique block id, a duplicate id gets a new one), and the version is set. The migrated
+  (0 → 1: every block gets a unique block id, a duplicate id gets a new one; 1 → 2: a `mermaid` code block becomes a `diagram` block), and the version is set. The migrated
   doc is saved once (state only) with the opening user's token, or, when a reader opened it, as soon as a writer
   connects. Loading it again changes and saves nothing.
 - **Higher:** none of the state reaches the doc. Every client of the doc is closed with `4409 schema too new`,
@@ -237,7 +237,7 @@ path **`/intents`**, one JSON text frame per message. The full contract is
   open, read-only: `propose`, `stream.start` and `note` answer `no_writer` until a writer returns. When the doc
   unloads (no one is connected), its sessions end with `stopped` `unloaded` and close `1000` (D-033).
 - **`hello`** must be the first frame, within 5 s (else `unauthenticated`, close `4401 hello timeout`):
-  `{"type": "hello", "protocolVersion": 1, "schemaVersion": 1, "docId": "…", "requestId": "<Docassist id>", "token": "…"}`.
+  `{"type": "hello", "protocolVersion": 1, "schemaVersion": 2, "docId": "…", "requestId": "<Docassist id>", "token": "…"}`.
   The token is the agent user's own Gaia token, in the frame and never in the URL; it is never logged.
 - **Checks, in order.** With the agent's token: `GET user/me?include=aclPermissions` (valid token, else
   `unauthenticated`; `doc.get` not denied, else `forbidden`), `GET doc/<docId>` (readable, else `forbidden`; not locked,

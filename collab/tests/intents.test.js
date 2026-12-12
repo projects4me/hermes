@@ -114,7 +114,7 @@ function agent(t, server, headers = {}) {
 }
 
 function hello(overrides = {}) {
-	return { type: 'hello', protocolVersion: 1, schemaVersion: 1, docId: 'doc-1', requestId: 'req-1', token: 'agent-token', ...overrides };
+	return { type: 'hello', protocolVersion: 1, schemaVersion: 2, docId: 'doc-1', requestId: 'req-1', token: 'agent-token', ...overrides };
 }
 
 /** Sends a hello and resolves with the agent once `ready` and the first `snapshot` arrived. */
@@ -257,7 +257,7 @@ test('a session opens with ready (checkpoint, actedFor, limits) and a snapshot o
 	assert.equal(versionCreate.headers.authorization, 'Bearer writer-a');
 
 	assert.equal(snapshot.seq, 0);
-	assert.equal(snapshot.schemaVersion, 1);
+	assert.equal(snapshot.schemaVersion, 2);
 	assert.deepEqual(snapshot.blocks.map((block) => [block.blockId, block.text, block.parentId]), [
 		['block0000001', 'Contacts are kept', null],
 		['block0000002', 'Second', null]

@@ -119,11 +119,11 @@ async function agent(t, server) {
 }
 
 function observe(overrides = {}) {
-	return { type: 'hello', observe: true, protocolVersion: 1, schemaVersion: 1, docId: 'doc-1', token: 'agent-token', ...overrides };
+	return { type: 'hello', observe: true, protocolVersion: 1, schemaVersion: 2, docId: 'doc-1', token: 'agent-token', ...overrides };
 }
 
 function hello(overrides = {}) {
-	return { type: 'hello', protocolVersion: 1, schemaVersion: 1, docId: 'doc-1', requestId: 'req-1', token: 'agent-token', ...overrides };
+	return { type: 'hello', protocolVersion: 1, schemaVersion: 2, docId: 'doc-1', requestId: 'req-1', token: 'agent-token', ...overrides };
 }
 
 /** Sends a hello and resolves with the agent once `ready` (and its `snapshot`) or an `error` arrived. */
