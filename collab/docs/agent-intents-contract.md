@@ -32,7 +32,7 @@ session.
 The first frame must be `hello`, within 5 s of the upgrade, else close `4401 hello timeout`:
 
 ```json
-{"type": "hello", "protocolVersion": 1, "schemaVersion": 1,
+{"type": "hello", "protocolVersion": 1, "schemaVersion": 2,
  "docId": "<Gaia Doc id>", "requestId": "<Gaia Docassist id>", "token": "<bearer token>"}
 ```
 
@@ -259,7 +259,7 @@ The agent reads the doc only through the feed.
 **`snapshot`**, after `ready` and whenever the server resyncs the session:
 
 ```json
-{"type": "snapshot", "seq": 0, "schemaVersion": 1,
+{"type": "snapshot", "seq": 0, "schemaVersion": 2,
  "blocks": [{"blockId": "k3m…", "hash": "9f2c…", "type": "paragraph", "text": "Contacts are…",
              "node": {<ProseMirror JSON, accepted view>}, "parentId": null, "authors": ["<user id>", …]}],
  "suggestions": [{"id": "s_…", "kind": "proposedBlock|insert|delete", "blockIds": ["…"], "source": "agent",
@@ -440,7 +440,7 @@ worth it, without logging a `Docassist` run just to look. Its first frame on `/i
 with `observe` and no `requestId`, with the agent's own (delegated) token as in §1.2:
 
 ```json
-{"type": "hello", "observe": true, "protocolVersion": 1, "schemaVersion": 1, "docId": "<Gaia Doc id>",
+{"type": "hello", "observe": true, "protocolVersion": 1, "schemaVersion": 2, "docId": "<Gaia Doc id>",
  "token": "<bearer token>"}
 ```
 
@@ -472,14 +472,14 @@ with `observe` and no `requestId`, with the agent's own (delegated) token as in 
 ## Part 2 — Editor schema (D-029)
 
 One schema package used by the Prometheus editor and the collab server. It is the Deltos package
-(`projects4me/deltos`), which both consume as a git dependency pinned to a release tag
-(`"deltos": "git+https://github.com/projects4me/deltos.git#v1.0.0"`; the collab server since issue 5285), and
+(`projects4me/deltos`), which both consume as a git dependency pinned to a commit
+(`"deltos": "git+https://github.com/projects4me/deltos.git#c61526d993cd0b5ada910425e41afa398e9edcf3"`; the collab server since issue 5285, schema version 2 since issue 5549), and
 holds today's schema plus the parts below. The collab server implements §2.4 since issue 5286.
 
 ### 2.1 Block ids
 
 - **Attribute** `blockId` on every block node type: `paragraph`, `heading`, `bulletList`, `orderedList`,
-  `taskList`, `blockquote`, `codeBlock`, `horizontalRule`, `table`, `proposedBlock`. List items, task items, table
+  `taskList`, `blockquote`, `codeBlock`, `diagram`, `horizontalRule`, `table`, `proposedBlock`. List items, task items, table
   rows and cells have none: intents work on whole blocks. Rendered as `data-block-id`, parsed back from it.
 - **Format** 12 characters `[0-9a-z]`, random (`crypto.getRandomValues`, no new dependency), unique within the
   doc.
@@ -496,6 +496,18 @@ holds today's schema plus the parts below. The collab server implements §2.4 si
   already in the doc. Accepting a proposed block (§2.3) keeps its children's ids.
 - Two editors normalizing the same duplicate at once each write a new id; Yjs keeps one of them, and both are
   unique, so the result is still valid.
+
+### 2.1a The diagram block (schema version 2)
+
+**Node** `diagram`: a diagram kept as its source text (Mermaid for now). Group `block`, content `text*` (no marks),
+`code` and `defining`, like a code block. Attribute `language` (default and only value today: `mermaid`; anything
+else reads as `mermaid`), rendered as `data-language`. Its HTML is `<pre data-type="diagram" data-language="mermaid"
+data-block-id="…">source</pre>` and its plain text is the source, so `html` and `plainText` in `Doccontent` carry it
+like any other block. It has a `blockId` (§2.1) and is a block for intents and versions like any other. The editor
+draws it; the server stores the source and never renders the diagram.
+
+**Migration 1 → 2**: every `codeBlock` whose `language` names a diagram language (any case) and that holds only text
+becomes a `diagram` block, keeping its block id and source text. Other code blocks stay.
 
 ### 2.2 Suggestion attributes
 
@@ -602,16 +614,16 @@ transaction:
 ### 2.4 `schemaVersion`
 
 - **Stored** in the Y.Doc, in the Y.Map `meta`, key `schemaVersion` (an integer), so it travels with the state in
-  `Doccontent` and `Docversion`. This schema is version **1**; a state without the key is version 0 (today's
-  documents: no block ids, no proposed blocks).
+  `Doccontent` and `Docversion`. This schema is version **2**; a state without the key is version 0 (documents
+  from before block ids and proposed blocks), and version 1 has no diagram block.
 - **On load, the server** compares it with the package's version:
   - **lower**: it runs the package's migrations in order in one transaction before the first client syncs
-    (0 → 1: normalize block ids, §2.1), sets `schemaVersion` and saves;
+    (0 → 1: normalize block ids, §2.1; 1 → 2: mermaid code blocks become diagram blocks, §2.1a), sets `schemaVersion` and saves;
   - **higher** (state written by a newer schema): it does not load the doc; clients are closed with
     `4409 schema too new` (the client does not reconnect: the Hocuspocus provider 2.15 would, so the client stops it,
     see `collab/README.md`) and agents get `schema_version`; nothing is saved;
   - equal: nothing to do.
-- **On connect**, the server sends each person `{"type": "schema", "version": 1}`. An editor whose package
+- **On connect**, the server sends each person `{"type": "schema", "version": 2}`. An editor whose package
   version differs opens the doc read-only and asks the user to reload Prometheus (a newer build) instead of
   editing with another schema. Agents send their version in `hello` (§1.1).
 - A schema change that changes what is stored raises the version and ships a migration in the package; the

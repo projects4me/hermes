@@ -5,7 +5,7 @@ const Y = require('yjs');
 const { SessionOpener } = require('../src/intents/session-opener');
 const { SessionRegistry } = require('../src/intents/session-registry');
 
-const HELLO = { protocolVersion: 1, schemaVersion: 1 };
+const HELLO = { protocolVersion: 1, schemaVersion: 2 };
 const IDENTITY = { docId: 'doc-1', requestId: 'req-1', userId: 'agent-1', actedFor: 'user-a' };
 
 /** An opener on one loaded doc; `onCheckpoint` runs while the checkpoint is taken. */
