@@ -26,6 +26,8 @@ const { RecentRejections } = require('./intents/recent-rejections');
 const { RESTORE_ORIGIN } = require('./fragment-restore');
 const { CLOSE_EVENTS, schemaMessage } = require('./client-messages');
 const { createRoutes } = require('./http/routes');
+const { DEFAULT_MAX_WRITE_BYTES } = require('./content-write/write-request');
+const { ContentWriter } = require('./content-write/content-writer');
 const { isOriginAllowed, refuseUpgrade } = require('./origin-policy');
 const { documentNameOf } = require('./access');
 const { DEFAULT_AGENT_LIMITS, DEFAULT_HELLO_TIMEOUT_MS, readyLimits } = require('./intents/agent-limits');
@@ -87,7 +89,7 @@ function handled() {
  * @param {String} [options.address] Address to listen on (Hocuspocus' default: every interface)
  * @param {String} options.secret Shared secret of the internal routes (D-023)
  * @param {String[]} [options.allowedOrigins] Browser origins allowed to connect; empty allows all
- * @param {Object} [options.limits] `maxUpdateBytes`, `maxUpdatesPerSecond`
+ * @param {Object} [options.limits] `maxUpdateBytes`, `maxUpdatesPerSecond`, `maxWriteBytes` (API content writes)
  * @param {Object} [options.timings] `debounceMs`, `maxDebounceMs`, `renderIdleMs`, `connectionTimeoutMs`,
  *   `finalSaveRetryMs` (waits before each retry of the save made before a doc is unloaded),
  *   `saveRetryMs` (back-off of a failed save and of a failed auto version), `unsavedAfterMs` (failing time
@@ -231,8 +233,21 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 		}
 	};
 
+	// API clients' content writes (D-041): through a direct connection, which loads the doc when nobody has it open.
+	const contentWriter = new ContentWriter({
+		authenticate,
+		openDocument: (documentName, context) => server.openDirectConnection(documentName, context),
+		isRefused: (documentName) => schemas.isRefused(documentName),
+		isLocked,
+		writers: store,
+		versions: versionStore,
+		logger
+	});
+
 	const routes = createRoutes({
 		secret,
+		contentWriter,
+		maxWriteBytes: limits.maxWriteBytes ?? DEFAULT_MAX_WRITE_BYTES,
 		onAccessChange: (docId, reason) => {
 			const documentName = documentNameOf(docId);
 			recheck.recheck(documentName, reason)

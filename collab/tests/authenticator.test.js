@@ -19,7 +19,7 @@ test('a writer opens doc:<id> with write access, checked with their own token', 
 
 	const access = await authenticate({ token: 'writer-token', documentName: 'doc:doc-1' });
 
-	assert.deepEqual(access, { userId: 'user-1', docId: 'doc-1', projectId: 'project-1', canWrite: true, mayUpdate: true, locked: false });
+	assert.deepEqual(access, { userId: 'user-1', docId: 'doc-1', projectId: 'project-1', canWrite: true, mayUpdate: true, mayWriteContent: true, locked: false });
 	assert.deepEqual(gaia.requests.map((request) => request.path), ['/api/v1/user/me', '/api/v1/doc/doc-1']);
 	assert.equal(gaia.requests[0].query.get('include'), 'aclPermissions');
 	assert.ok(gaia.requests.every((request) => request.headers.authorization === 'Bearer writer-token'));

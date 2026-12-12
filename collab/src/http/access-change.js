@@ -5,6 +5,7 @@
  */
 const crypto = require('crypto');
 const { reply } = require('./reply');
+const { readJson } = require('./read-json');
 
 const REASONS = new Set(['locked', 'unlocked', 'deleted', 'access']);
 const MAX_BODY_BYTES = 4096;
@@ -28,40 +29,6 @@ function secretMatches(expected, sent) {
 }
 
 /**
- * This function reads a small JSON body. A body over MAX_BODY_BYTES is not
- * read further.
- *
- * @method readJson
- * @param {IncomingMessage} request
- * @returns {Promise<{body: Object|null, tooLarge: Boolean}>} body is null when it is not a JSON object
- * @private
- */
-function readJson(request) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		let size = 0;
-		request.on('data', (chunk) => {
-			size += chunk.length;
-			if (size > MAX_BODY_BYTES) {
-				request.removeAllListeners('data');
-				request.pause();
-				return resolve({ body: null, tooLarge: true });
-			}
-			chunks.push(chunk);
-		});
-		request.on('end', () => {
-			try {
-				const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-				resolve({ body: body !== null && typeof body === 'object' ? body : null, tooLarge: false });
-			} catch (_error) {
-				resolve({ body: null, tooLarge: false });
-			}
-		});
-		request.on('error', () => resolve({ body: null, tooLarge: false }));
-	});
-}
-
-/**
  * This function returns the access-change handler.
  *
  * @method createAccessChangeHandler
@@ -81,7 +48,7 @@ function createAccessChangeHandler({ secret, onAccessChange }) {
 			request.resume();
 			return reply(response, 401, { error: 'unauthorized' });
 		}
-		const { body, tooLarge } = await readJson(request);
+		const { body, tooLarge } = await readJson(request, MAX_BODY_BYTES);
 		if (tooLarge) {
 			return reply(response, 413, { error: 'body too large' }, { Connection: 'close' });
 		}

@@ -326,6 +326,71 @@ path **`/intents`**, one JSON text frame per message. The full contract is
 Not built yet: the message rate limit (`rate_limited`, including `maxStreamUpdatesPerSecond`), the no-writer
 read-only mode and the access re-check of agent sessions (ah-5323).
 
+## Content writes from API clients (ADR D-041)
+
+An API client (a person's tool, or an agent such as gaia-mcp) writes doc content through this server, never by
+writing `Doccontent` itself (Gaia Docs D-017). The write is the caller's own edit, not a suggestion: no Docassist
+row, no review.
+
+```
+PUT /api/docs/<docId>/content
+Authorization: Bearer <the caller's Gaia access token>
+Content-Type: application/json
+
+{"format": "markdown" | "html", "content": "<text>", "mode": "replace" | "append"}
+```
+
+All three fields are required. The handler is `src/http/content-write.js`; the write itself is
+`src/content-write/content-writer.js`.
+
+**Access** is checked like a person's connection (see Access), with the caller's token: `user/me` (`doc.get`) and
+`GET /api/v1/doc/<docId>`, then `doccontent.update` must be allowed and the doc not locked. A doc that gets locked
+while the write waits on Gaia is refused too.
+
+**Conversion.** Markdown is rendered to HTML by markdown-it (CommonMark with tables and strikethrough; raw HTML in
+Markdown is escaped, not kept). The HTML is read into the deltos schema the way the editor reads a paste: what the
+schema has no place for (unknown tags, `javascript:` links) is left out. A ` ```mermaid ` fence becomes a diagram
+block (schema v2); any other fence a code block with its language. Block ids are normalized as the editor does:
+a block keeps a `data-block-id` it brings unless an earlier block has it; blocks without one get a new id. On a
+replace, a written top-level block without an id takes the id of the doc's block at the same place when both are of
+one type, so rewriting a doc keeps its blocks, and what is anchored to them, where it can. Content
+with a suggestion mark (`ins`/`del` with `data-suggestion-id`) or a proposed block is refused: only the server writes
+those.
+
+**Modes.** `replace` makes the editor content the written content; `append` adds it after the doc's own content (a
+doc holding only an empty paragraph is replaced). A replace first takes a `checkpoint` version (no `requestId`) with
+the caller's token, unless the doc is unchanged since a version taken since it loaded; if Gaia does not take it,
+nothing is written. Edits made while Gaia answers get the checkpoint taken again (up to 3 times); a doc that still
+changed is refused with `409 conflict`, since the replace would overwrite edits no version holds. A replace removes the doc's open suggestions with the rest of the content; it is refused when
+that would remove an owner-only suggestion made for someone else (D-039).
+
+**Applying.** The server opens the doc through a Hocuspocus direct connection: a doc that is loaded is changed in
+place, so open editors see the write at once as a minimal diff (the restore's path, contract §3.2); a doc nobody
+has open is loaded (and migrated) first, then unloaded after the save. The change counts as the caller's edit in
+the change feed and block authors. It is then saved, with `html` and `plainText` rendered, with the caller's token
+only, in the doc's save queue (no other save runs between the change and its save). When Gaia does not take it, the
+write's own change is undone (edits others made meanwhile stay) before any other save, so it never reaches Gaia with
+another writer's token.
+
+| Answer | When |
+|---|---|
+| `200` `{"saved": true, "checkpointVersionId": "<id>" \| null}` | Written and saved. `checkpointVersionId` is the replace's checkpoint (or the version it reused); null for an append. |
+| `400` `{"error": "invalid", "reason": "…"}` | The body is not a JSON object, or a field is missing or not one of its values. |
+| `401` `{"error": "unauthorized"}` | No bearer token, or Gaia refuses it (401) at any step. |
+| `403` `{"error": "forbidden", "reason": "…"}` | `doc.get` or `doccontent.update` denied, or Gaia answers 403 to the load, the checkpoint or the save (for example a doc locked in Gaia before the server heard of it). Nothing is written. |
+| `404` `{"error": "not_found"}` | Gaia answers 401, 403 or 404 to the doc read. |
+| `409` `{"error": "schema_version"}` | The doc was written by a newer editor schema than the server's. |
+| `409` `{"error": "conflict", "reason": "…"}` | A replace: the doc kept changing while its checkpoint was taken. Nothing is written; send it again. |
+| `409` `{"error": "suggestion_refused", "reason": "…"}` | The write would remove an owner-only suggestion of someone else; it was undone. |
+| `413` `{"error": "too_large", "reason": "…"}` | The body is over `COLLAB_MAX_WRITE_BYTES`. |
+| `422` `{"error": "invalid_content", "reason": "…"}` | The content does not fit the schema, or carries a suggestion mark or a proposed block. |
+| `423` `{"error": "doc_locked"}` | The doc is locked. |
+| `502` `{"error": "gaia_unavailable" \| "checkpoint_failed" \| "not_saved"}` | Gaia unreachable or erroring: before the write, at the checkpoint, or at the save. Nothing is written: a failed save is undone. |
+| `405` | Another method than `PUT`. |
+
+A write that answered anything but `200` left the doc as it was, so sending it again cannot add it twice. A
+`200` can be lost on the way back; an `append` sent again after that is added twice.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -335,6 +400,7 @@ read-only mode and the access re-check of agent sessions (ah-5323).
 | `COLLAB_SECRET` | `collab-dev-secret` in `development`/`test` | Shared secret of the internal endpoint. Required, and not the default, for any other `NODE_ENV` (missing `NODE_ENV` counts as `development`). Never logged. |
 | `COLLAB_ALLOWED_ORIGINS` | (empty: every origin) | Comma-separated browser origins allowed to open a WebSocket, e.g. `http://localhost:4200` |
 | `COLLAB_MAX_UPDATE_BYTES` | `524288` (512 KB) | Largest message a client may send |
+| `COLLAB_MAX_WRITE_BYTES` | `1048576` (1 MB) | Largest body of an API content write (see Content writes) |
 | `COLLAB_MAX_UPDATES_PER_SECOND` | `60` | Document and awareness updates per second per connection |
 | `COLLAB_VERSION_IDLE_MS` | `300000` (5 min) | Time without changes before an auto version is taken (see Versions) |
 | `COLLAB_AGENT_SESSIONS_PER_DOC` | `3` | Open agent sessions on one doc |

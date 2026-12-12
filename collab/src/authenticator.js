@@ -1,7 +1,17 @@
-const { parseDocumentName, userIdOf, canOpen, canWrite, mayUpdate, isLocked } = require('./access');
+const { parseDocumentName, userIdOf, canOpen, canWrite, mayUpdate, mayWriteContent, isLocked } = require('./access');
 const { permissionsOf } = require('./permissions');
 
 const REFUSED_STATUSES = new Set([401, 403, 404]);
+
+/** The stable reasons an AccessDenied carries; callers map on these, never on wording. */
+const DENIAL_REASONS = Object.freeze({
+	unknownDocument: 'unknown document name',
+	noToken: 'no token',
+	tokenRejected: 'token rejected',
+	docGetDenied: 'doc.get denied',
+	docNotReadable: 'doc not readable',
+	noProject: 'doc has no project'
+});
 
 /**
  * Error for a refused connection. Its message names the reason, never the
@@ -14,6 +24,7 @@ class AccessDenied extends Error {
 	constructor(reason) {
 		super(`access denied: ${reason}`);
 		this.name = 'AccessDenied';
+		this.reason = reason;
 	}
 }
 
@@ -25,7 +36,7 @@ class AccessDenied extends Error {
  * @method createAuthenticator
  * @param {Object} options
  * @param {Object} options.gaia Gaia client (createGaiaClient)
- * @returns {Function} Async function({token, documentName}) → `{userId, docId, projectId, canWrite, mayUpdate, locked}`
+ * @returns {Function} Async function({token, documentName}) → `{userId, docId, projectId, canWrite, mayUpdate, mayWriteContent, locked}`
  * @public
  */
 function createAuthenticator({ gaia }) {
@@ -55,7 +66,7 @@ function createAuthenticator({ gaia }) {
 	 * @param {Object} payload
 	 * @param {String} payload.token Gaia OAuth access token sent by the client
 	 * @param {String} payload.documentName Hocuspocus document name
-	 * @returns {Promise<{userId: String, docId: String, projectId: String, canWrite: Boolean, mayUpdate: Boolean, locked: Boolean}>}
+	 * @returns {Promise<{userId: String, docId: String, projectId: String, canWrite: Boolean, mayUpdate: Boolean, mayWriteContent: Boolean, locked: Boolean}>}
 	 * @throws {AccessDenied} When the user may not open the doc
 	 * @throws {Error} When Gaia cannot be reached
 	 * @private
@@ -63,24 +74,24 @@ function createAuthenticator({ gaia }) {
 	return async function authenticate({ token, documentName }) {
 		const docId = parseDocumentName(documentName);
 		if (!docId) {
-			throw new AccessDenied('unknown document name');
+			throw new AccessDenied(DENIAL_REASONS.unknownDocument);
 		}
 		if (typeof token !== 'string' || token === '') {
-			throw new AccessDenied('no token');
+			throw new AccessDenied(DENIAL_REASONS.noToken);
 		}
-		const me = await askGaia(() => gaia.getMe(token), 'token rejected');
+		const me = await askGaia(() => gaia.getMe(token), DENIAL_REASONS.tokenRejected);
 		const userId = userIdOf(me);
 		if (userId === null) {
-			throw new AccessDenied('token rejected');
+			throw new AccessDenied(DENIAL_REASONS.tokenRejected);
 		}
 		const permissions = permissionsOf(me);
 		if (!canOpen(permissions)) {
-			throw new AccessDenied('doc.get denied');
+			throw new AccessDenied(DENIAL_REASONS.docGetDenied);
 		}
-		const doc = await askGaia(() => gaia.getDoc(token, docId), 'doc not readable');
+		const doc = await askGaia(() => gaia.getDoc(token, docId), DENIAL_REASONS.docNotReadable);
 		const projectId = doc?.data?.attributes?.projectId;
 		if (projectId === undefined || projectId === null) {
-			throw new AccessDenied('doc has no project');
+			throw new AccessDenied(DENIAL_REASONS.noProject);
 		}
 		return {
 			userId,
@@ -88,9 +99,10 @@ function createAuthenticator({ gaia }) {
 			projectId: String(projectId),
 			canWrite: canWrite(permissions, doc),
 			mayUpdate: mayUpdate(permissions),
+			mayWriteContent: mayWriteContent(permissions),
 			locked: isLocked(doc)
 		};
 	};
 }
 
-module.exports = { createAuthenticator, AccessDenied };
+module.exports = { createAuthenticator, AccessDenied, DENIAL_REASONS };
