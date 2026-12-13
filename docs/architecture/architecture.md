@@ -183,6 +183,9 @@ drops its own echo.
 | `HERMES_SECRET_ROTATION_MS` | `604800000` (7 days) | Secret age at which Hermes rotates it |
 | `HERMES_SCHEDULES` | unset (on) | `off` stops Hermes ticking Gaia's schedules (D-031); they are also off without the service identity |
 | `HERMES_SCHEDULE_INTERVALS` | unset | `name=seconds,…` overrides a schedule's interval; must be a whole multiple of its default in `src/contract/schedules.js`; an unknown name stops Hermes at start |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (off) | Collector base URL, e.g. `http://otel-collector:4318`; Hermes pushes its metrics to `<url>/v1/metrics` over OTLP/HTTP (D-042). Unset = metrics export off |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Metrics push interval in ms |
+| `DEPLOYMENT_ENVIRONMENT` | `NODE_ENV` | Resource attribute `deployment.environment` on the metrics |
 
 Local compose runs two Hermes services: `hermes` on `:9000` (auth against OG Gaia `:8080`) and `hermes-test` on `:9001` (auth against `gaia-test` `:8081`) for api-tester live mode.
 

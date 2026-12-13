@@ -121,7 +121,13 @@ function loadConfig(env = process.env) {
 			retryDelayMs: positiveInteger(env.HERMES_IDENTITY_RETRY_MS, 60000),
 			rotationIntervalMs: positiveInteger(env.HERMES_SECRET_ROTATION_MS, 7 * 24 * 60 * 60 * 1000)
 		},
-		schedules: loadScheduleConfig(env)
+		schedules: loadScheduleConfig(env),
+		telemetry: {
+			otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT || null,
+			serviceName: 'hermes',
+			environment: env.DEPLOYMENT_ENVIRONMENT || nodeEnv,
+			exportIntervalMs: positiveInteger(env.OTEL_METRIC_EXPORT_INTERVAL, 15000)
+		}
 	};
 }
 

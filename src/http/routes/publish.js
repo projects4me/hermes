@@ -5,10 +5,13 @@ const {
 	countIntentRooms,
 	connectedSocketCount
 } = require('../../intents/room-debug');
+const { correlationIdFromPublish } = require('../../telemetry/trace-context');
+const { withCorrelation } = require('../../telemetry/json-logger');
 
 /**
  * This function returns the Express handler for POST /publish. Valid
- * envelopes are emitted as domain:event on the matching composite room.
+ * envelopes are emitted as domain:event on the matching composite room. Its
+ * log lines carry the trace id of the request's traceparent as correlation_id.
  *
  * @method createPublishHandler
  * @param {Object} deps
@@ -19,8 +22,9 @@ const {
  * @returns {Function} Express request handler
  * @public
  */
-function createPublishHandler({ io, counters, logger, afterPublish = () => null }) {
+function createPublishHandler({ io, counters, logger: baseLogger, afterPublish = () => null }) {
 	return (req, res) => {
+		const logger = withCorrelation(baseLogger, correlationIdFromPublish(req.get('traceparent'), req.body));
 		if (!validateEventEnvelope(req.body)) {
 			counters.publish.rejected += 1;
 			const details = validationErrors(validateEventEnvelope);
