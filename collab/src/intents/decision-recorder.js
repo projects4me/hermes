@@ -61,7 +61,7 @@ class DecisionRecorder {
 			return value;
 		} catch (error) {
 			if (error.status === 422) {
-				this.logger.log(`collab: ${label} not recorded (422, likely already recorded)`);
+				this.logger.info(`collab: ${label} not recorded (422, likely already recorded)`);
 			} else {
 				this.logger.error(`collab: ${label} not recorded (${error.status ?? error.name})`);
 			}

@@ -23,7 +23,7 @@ function opener(onCheckpoint = () => {}, writer = { connected: true }) {
 				return 'version-1';
 			}
 		},
-		logger: { error() {}, log() {} }
+		logger: { error() {}, info() {} }
 	});
 	return { sessionOpener, documents, registry };
 }

@@ -17,7 +17,7 @@ const { WatchSession } = require('./watch-session');
  * @public
  */
 function refuseWatch(socket, error, logger) {
-	logger.log(`collab: watch refused (${error.code})`);
+	logger.info(`collab: watch refused (${error.code})`);
 	if (socket.readyState === socket.OPEN) {
 		socket.send(errorFrame(null, error));
 		socket.close(HELLO_CLOSE_CODES[error.code] ?? HELLO_CLOSE_CODES.internal, error.code);

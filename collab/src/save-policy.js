@@ -16,8 +16,10 @@ class SavePolicy {
 	 * @param {Object} options.retry SaveRetry, the back-off of failed saves
 	 * @param {Object} options.health SaveHealth, told about every save's outcome
 	 * @param {Object} [options.logger] console-like logger
+	 * @param {Object} [options.counters] Telemetry counters (persistenceWrites, persistenceFailures)
 	 */
-	constructor({ store, finalSaveRetryMs, retry, health, logger = console }) {
+	constructor({ store, finalSaveRetryMs, retry, health, logger = console, counters = null }) {
+		this.counters = counters;
 		this.store = store;
 		this.finalSaveRetryMs = finalSaveRetryMs;
 		this.retry = retry;
@@ -45,6 +47,9 @@ class SavePolicy {
 		} catch (error) {
 			this.logger.error(`collab: ${documentName} not saved (${error.message})`);
 			saved = false;
+		}
+		if (this.counters) {
+			this.counters[saved ? 'persistenceWrites' : 'persistenceFailures'] += 1;
 		}
 		this.record(documentName, document, saved, render);
 		return saved;

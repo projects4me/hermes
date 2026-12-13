@@ -8,7 +8,9 @@ const LIMITS = { maxUpdateBytes: 512 * 1024, maxUpdatesPerSecond: 60, maxWriteBy
 test('GAIA_URL is required and loses its trailing slash; the port defaults to 1234', () => {
 	assert.deepEqual(loadConfig({ GAIA_URL: 'http://gaia:8080/' }), {
 		gaiaUrl: 'http://gaia:8080', port: 1234, secret: DEV_SECRET, allowedOrigins: [], limits: LIMITS,
-		timings: { versionIdleMs: 300000 }, agentLimits: { ...DEFAULT_AGENT_LIMITS }
+		timings: { versionIdleMs: 300000 },
+		telemetry: { otlpEndpoint: null, serviceName: 'collab', environment: 'development', exportIntervalMs: 15000 },
+		agentLimits: { ...DEFAULT_AGENT_LIMITS }
 	});
 	assert.equal(loadConfig({ GAIA_URL: 'https://gaia.test', COLLAB_PORT: '4321' }).port, 4321);
 	assert.throws(() => loadConfig({}), /GAIA_URL/);

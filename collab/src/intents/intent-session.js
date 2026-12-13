@@ -146,7 +146,7 @@ class IntentSession {
 		const ref = typeof message?.ref === 'string' && message.ref !== '' && message.ref.length <= MAX_REF_LENGTH ? message.ref : null;
 		this.send(errorFrame(ref, new IntentError('rate_limited', 'Over the message rate', { retryAfterMs })));
 		if (close) {
-			this.logger.log(`collab: agent session ${this.record?.id} closed (rate_limited)`);
+			this.logger.info(`collab: agent session ${this.record?.id} closed (rate_limited)`);
 			this.work?.end();
 			this.close(CLOSE_EVENTS.rateLimited);
 			this.finish('rate_limited');
@@ -271,7 +271,7 @@ class IntentSession {
 		this.send(snapshot);
 		this.startFeed(view);
 		const purpose = this.isObserver() ? 'observe' : `request ${this.record.requestId}`;
-		this.logger.log(`collab: agent session ${this.record.id} on ${this.record.documentName} ready (${purpose})`);
+		this.logger.info(`collab: agent session ${this.record.id} on ${this.record.documentName} ready (${purpose})`);
 	}
 
 	/**
@@ -444,7 +444,7 @@ class IntentSession {
 		if (this.state === STATES.closed) {
 			return;
 		}
-		this.logger.log(`collab: agent hello refused (${error.code})`);
+		this.logger.info(`collab: agent hello refused (${error.code})`);
 		this.send(errorFrame(null, error));
 		this.close({ code: HELLO_CLOSE_CODES[error.code] ?? HELLO_CLOSE_CODES.internal, reason: closeReason });
 		this.finish('refused');
@@ -459,7 +459,7 @@ class IntentSession {
 	 * @private
 	 */
 	fail(error, closeEvent) {
-		this.logger.log(`collab: agent connection closed (${error.code})`);
+		this.logger.info(`collab: agent connection closed (${error.code})`);
 		this.send(errorFrame(null, error));
 		this.close(closeEvent);
 		this.finish(error.code);
@@ -517,7 +517,7 @@ class IntentSession {
 		this.work = null;
 		this.record = null;
 		this.document = null;
-		this.logger.log(`collab: agent session ${record.id} on ${record.documentName} ended (${reason})`);
+		this.logger.info(`collab: agent session ${record.id} on ${record.documentName} ended (${reason})`);
 		this.onEnd(record, reason);
 	}
 }

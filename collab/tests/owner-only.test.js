@@ -23,7 +23,7 @@ function connection(userId) {
 
 function quietLogger() {
 	const lines = [];
-	return { lines, log: (line) => lines.push(line), error: (line) => lines.push(line) };
+	return { lines, info: (line) => lines.push(line), error: (line) => lines.push(line) };
 }
 
 /** "Keep " then "new" marked as an insert suggestion `s1`, then " end". */

@@ -16,7 +16,7 @@ const AGENT = { 'doc.get': 1 };
 
 function silentLogger() {
 	const logs = [];
-	return { logs, error: (message) => logs.push(message), log: (message) => logs.push(message) };
+	return { logs, error: (message) => logs.push(message), info: (message) => logs.push(message) };
 }
 
 /** Cleanups run last-in first-out: clients leave before the server stops, the server before Gaia. */

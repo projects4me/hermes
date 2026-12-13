@@ -48,7 +48,7 @@ class StatelessRouter {
 		}
 		const handler = this.handlers.get(message.type);
 		if (!handler) {
-			this.logger.log(`collab: ${documentName} stateless message of unknown type ${JSON.stringify(message.type.slice(0, 50))} ignored`);
+			this.logger.info(`collab: ${documentName} stateless message of unknown type ${JSON.stringify(message.type.slice(0, 50))} ignored`);
 			return Promise.resolve();
 		}
 		const previous = this.queues.get(documentName) || Promise.resolve();
