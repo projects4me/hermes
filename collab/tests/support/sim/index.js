@@ -70,7 +70,7 @@ class Sim {
 			gaiaUrl: GAIA_URL,
 			secret: SECRET,
 			timings,
-			logger: { error: (message) => this.errors.push(message), log() {} }
+			logger: { error: (message) => this.errors.push(message), info() {} }
 		});
 		this.network = new Network({
 			clock: this.clock,

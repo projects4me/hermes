@@ -48,7 +48,7 @@ class WatchSession {
 		this.socket.on('message', (data, isBinary) => this.receive(data, isBinary));
 		this.socket.on('close', () => this.finish());
 		this.send(watchingFrame({ watchId: this.id, activityIntervalMs }));
-		this.logger.log(`collab: watch ${this.id} open`);
+		this.logger.info(`collab: watch ${this.id} open`);
 	}
 
 	/**
@@ -197,7 +197,7 @@ class WatchSession {
 		this.open = false;
 		this.docs.clear();
 		this.reads.clear();
-		this.logger.log(`collab: watch ${this.id} ended`);
+		this.logger.info(`collab: watch ${this.id} ended`);
 		this.onEnd(this);
 	}
 

@@ -53,6 +53,7 @@ const { buildDocView } = require('./intents/doc-view');
 const { createWatchAccess } = require('./intents/watch-access');
 const { WatchHub } = require('./intents/watch-hub');
 const { WatchOpener } = require('./intents/watch-opener');
+const { createCollabCounters } = require('./telemetry/collab-counters');
 
 const DEFAULT_TIMINGS = {
 	debounceMs: 2000,
@@ -96,11 +97,12 @@ function handled() {
  *   before clients are told), `versionIdleMs` (quiet time before an auto version), `helloTimeoutMs` (time an
  *   agent has to send `hello` on `/intents`)
  * @param {Object} [options.agentLimits] Agent session limits (contract §1.10), as DEFAULT_AGENT_LIMITS
- * @param {Object} [options.logger] console-like logger
+ * @param {Object} [options.logger] logger with info, warn and error
+ * @param {Object} [options.counters] Telemetry counters, from createCollabCounters
  * @returns {Hocuspocus}
  * @public
  */
-function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [], limits = {}, timings = {}, agentLimits = {}, logger = console }) {
+function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [], limits = {}, timings = {}, agentLimits = {}, logger = console, counters = createCollabCounters() }) {
 	const {
 		debounceMs, maxDebounceMs, renderIdleMs, connectionTimeoutMs, finalSaveRetryMs, saveRetryMs, unsavedAfterMs,
 		versionIdleMs, helloTimeoutMs
@@ -121,7 +123,7 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 	const broadcast = (documentName, message) => findDocument(documentName)?.broadcastStateless(message);
 	const health = new SaveHealth({ unsavedAfterMs, notify: broadcast });
 	const retry = new SaveRetry({ retryMs: saveRetryMs });
-	const saves = new SavePolicy({ store, finalSaveRetryMs, retry, health, logger });
+	const saves = new SavePolicy({ store, finalSaveRetryMs, retry, health, logger, counters });
 	const versionStore = new VersionStore({ gaia, targets: store });
 	const isLocked = (documentName) => store.isLocked(documentName);
 	const versions = new VersionScheduler({
@@ -308,9 +310,11 @@ function createCollabServer({ gaiaUrl, port, address, secret, allowedOrigins = [
 		},
 
 		async beforeHandleMessage({ documentName, connection, update }) {
+			counters.syncMessages += 1;
 			// A doc written by a newer schema is never synced, in either direction.
 			const closeEvent = schemas.isRefused(documentName) ? CLOSE_EVENTS.schemaTooNew : updateLimits.check(connection, update);
 			if (closeEvent) {
+				counters.syncErrors += 1;
 				logger.error(`collab: ${documentName} connection closed (${closeEvent.reason})`);
 				// Hocuspocus closes the connection with the code and reason of what is thrown.
 				throw { ...closeEvent };

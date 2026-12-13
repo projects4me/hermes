@@ -54,7 +54,7 @@ class SchemaGate {
 			Y.applyUpdate(document, Y.encodeStateAsUpdate(stored));
 			if (status === 'migrated') {
 				this.unsaved.add(documentName);
-				this.logger.log(`collab: ${documentName} schema migrated from version ${from} to ${to}`);
+				this.logger.info(`collab: ${documentName} schema migrated from version ${from} to ${to}`);
 			}
 			return status;
 		} catch (error) {

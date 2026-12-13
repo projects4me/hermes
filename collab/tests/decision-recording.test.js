@@ -36,7 +36,7 @@ function fakeGaia() {
 
 function fakeLogger() {
 	const lines = [];
-	return { lines, log: (line) => lines.push(line), error: (line) => lines.push(line) };
+	return { lines, info: (line) => lines.push(line), error: (line) => lines.push(line) };
 }
 
 function setup({ writers = new WriterTokens(), now = () => 0 } = {}) {

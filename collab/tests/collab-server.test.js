@@ -17,7 +17,7 @@ const FAST = { debounceMs: 50, maxDebounceMs: 200, renderIdleMs: 300, connection
 
 function silentLogger() {
 	const errors = [];
-	return { errors, error: (message) => errors.push(message), log() {} };
+	return { errors, error: (message) => errors.push(message), info() {} };
 }
 
 /**
@@ -826,7 +826,7 @@ test('version.name answers failed when Gaia refuses, and works when asked again'
 test('garbage and unknown stateless messages are ignored and only the type is logged', OPTIONS, async (t) => {
 	const logger = silentLogger();
 	const logs = [];
-	logger.log = (message) => logs.push(message);
+	logger.info = (message) => logs.push(message);
 	const { gaia, server } = await setup(t, { ...FAST, renderIdleMs: 60000 }, logger);
 	const writer = await connect(t, server, 'writer-a');
 	writer.sendStateless('not json');

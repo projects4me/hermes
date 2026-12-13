@@ -5,7 +5,7 @@ const { buildDocView } = require('../src/intents/doc-view');
 const { WatchHub } = require('../src/intents/watch-hub');
 const { WatchSession } = require('../src/intents/watch-session');
 
-const silent = { log: () => {}, error: () => {} };
+const silent = { info: () => {}, error: () => {} };
 
 /** A socket stand-in that records the frames sent. */
 function fakeSocket() {

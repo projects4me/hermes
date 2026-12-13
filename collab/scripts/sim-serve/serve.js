@@ -42,7 +42,7 @@ async function startServe(scenario, { docId = 'doc-sim', logger } = {}) {
 	const requester = scenario.people.find((person) => person.canWrite).name;
 	gaia.addAssist(REQUEST_ID, { docId, agentUserId: AGENT_USER_ID, requestedBy: requester });
 
-	const errorLog = logger ?? { error: (message) => process.stderr.write(`${message}\n`), log() {} };
+	const errorLog = logger ?? { error: (message) => process.stderr.write(`${message}\n`), info() {} };
 	const server = createCollabServer({ gaiaUrl: gaia.url, port: 0, address: LOOPBACK, secret: SECRET, logger: errorLog });
 	await server.listen(0);
 	const { port } = server.address;

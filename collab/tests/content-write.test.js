@@ -17,7 +17,7 @@ const FAST = { debounceMs: 50, maxDebounceMs: 200, renderIdleMs: 300, connection
 
 function silentLogger() {
 	const errors = [];
-	return { errors, error: (message) => errors.push(message), log() {} };
+	return { errors, error: (message) => errors.push(message), info() {} };
 }
 
 /** Cleanups run last-in first-out: providers leave, then the server stops, then Gaia. */

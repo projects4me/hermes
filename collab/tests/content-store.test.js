@@ -10,7 +10,7 @@ const DOC = 'doc:doc-1';
 
 function silentLogger() {
 	const errors = [];
-	return { errors, error: (message) => errors.push(message), log() {} };
+	return { errors, error: (message) => errors.push(message), info() {} };
 }
 
 async function setup(t) {

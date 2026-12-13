@@ -7,7 +7,7 @@ const DOC = 'doc:doc-1';
 
 function silentLogger() {
 	const lines = [];
-	return { lines, error: (message) => lines.push(message), log: (message) => lines.push(message) };
+	return { lines, error: (message) => lines.push(message), info: (message) => lines.push(message) };
 }
 
 function state(blockIds, schemaVersion) {

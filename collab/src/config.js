@@ -107,6 +107,12 @@ function loadConfig(env = process.env) {
 		timings: {
 			versionIdleMs: positiveInteger(env, 'COLLAB_VERSION_IDLE_MS', DEFAULT_VERSION_IDLE_MS)
 		},
+		telemetry: {
+			otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT || null,
+			serviceName: 'collab',
+			environment: env.DEPLOYMENT_ENVIRONMENT || env.NODE_ENV || 'development',
+			exportIntervalMs: positiveInteger(env, 'OTEL_METRIC_EXPORT_INTERVAL', 15000)
+		},
 		agentLimits: Object.fromEntries(Object.entries(AGENT_LIMIT_VARIABLES)
 			.map(([key, name]) => [key, positiveInteger(env, name, DEFAULT_AGENT_LIMITS[key])]))
 	};

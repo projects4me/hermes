@@ -58,6 +58,8 @@ services:
       # Shared with Gaia's internal access calls (D-023); the dev default applies when unset.
       - COLLAB_SECRET=${COLLAB_SECRET:-collab-dev-secret}
       - COLLAB_ALLOWED_ORIGINS=${COLLAB_ALLOWED_ORIGINS:-}
+      # Metrics are pushed only when an OTLP collector endpoint is set.
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Longer than server.js's 30 s exit timeout, so the final saves can finish (D-022).
