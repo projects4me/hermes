@@ -35,13 +35,24 @@ class GaiaHttpError extends Error {
  * @param {Object} [options.headers] Request headers
  * @param {String} [options.body] Request body
  * @param {Number} [options.timeoutMs] Socket timeout
+ * @param {Number} [options.deadlineMs] Deadline for the whole call, from send to the last byte
+ * @param {Boolean} [options.expectBody] False to ignore the answer's body (resolves null)
  * @param {String} [options.label] Call name used in error messages
- * @returns {Promise<Object>} Parsed JSON body of a 2xx answer
+ * @returns {Promise<Object|null>} Parsed JSON body of a 2xx answer
  * @public
  */
-function sendGaiaRequest({ method = 'GET', url, headers = {}, body, timeoutMs = 4000, label = '' }) {
+function sendGaiaRequest({ method = 'GET', url, headers = {}, body, timeoutMs = 4000, deadlineMs, expectBody = true, label = '' }) {
 	const prefix = label ? `gaia ${label}` : 'gaia';
-	return new Promise((resolve, reject) => {
+	return new Promise((settle, fail) => {
+		let deadline = null;
+		const resolve = (value) => {
+			clearTimeout(deadline);
+			settle(value);
+		};
+		const reject = (error) => {
+			clearTimeout(deadline);
+			fail(error);
+		};
 		const target = new URL(url);
 		const lib = target.protocol === 'https:' ? https : http;
 		const req = lib.request({
@@ -54,7 +65,9 @@ function sendGaiaRequest({ method = 'GET', url, headers = {}, body, timeoutMs = 
 		}, (res) => {
 			let raw = '';
 			res.on('data', (chunk) => {
-				raw += chunk;
+				if (expectBody) {
+					raw += chunk;
+				}
 			});
 			res.on('end', () => {
 				if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -65,6 +78,9 @@ function sendGaiaRequest({ method = 'GET', url, headers = {}, body, timeoutMs = 
 						Number.isInteger(retryAfter) ? retryAfter : undefined
 					));
 				}
+				if (!expectBody) {
+					return resolve(null);
+				}
 				try {
 					return resolve(JSON.parse(raw));
 				} catch (_error) {
@@ -74,6 +90,9 @@ function sendGaiaRequest({ method = 'GET', url, headers = {}, body, timeoutMs = 
 		});
 		req.on('error', (error) => reject(new GaiaHttpError(`${prefix} failed: ${error.code || error.message}`)));
 		req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
+		if (deadlineMs !== undefined) {
+			deadline = setTimeout(() => req.destroy(Object.assign(new Error('deadline'), { code: 'ETIMEDOUT' })), deadlineMs);
+		}
 		if (body !== undefined) {
 			req.write(body);
 		}

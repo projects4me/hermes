@@ -183,6 +183,9 @@ drops its own echo.
 | `HERMES_SECRET_ROTATION_MS` | `604800000` (7 days) | Secret age at which Hermes rotates it |
 | `HERMES_SCHEDULES` | unset (on) | `off` stops Hermes ticking Gaia's schedules (D-031); they are also off without the service identity |
 | `HERMES_SCHEDULE_INTERVALS` | unset | `name=seconds,…` overrides a schedule's interval; must be a whole multiple of its default in `src/contract/schedules.js`; an unknown name stops Hermes at start |
+| `HERMES_CLOCK` | unset (on) | `off` stops the clock heartbeat (D-043); it is also off without the service identity |
+| `HERMES_CLOCK_INTERVALS` | unset | `name=seconds,…` overrides a clock subscriber's interval (1 to 86400); an unknown name stops Hermes at start |
+| `HERMES_CLOCK_URLS` | unset | `name=url,…` overrides a clock subscriber's tick URL (absolute http/https); by default Gaia's is `{GAIA_URL}/api/v1/clocktick` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (off) | Collector base URL, e.g. `http://otel-collector:4318`; Hermes pushes its metrics to `<url>/v1/metrics` over OTLP/HTTP (D-042). Unset = metrics export off |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Metrics push interval in ms |
 | `DEPLOYMENT_ENVIRONMENT` | `NODE_ENV` | Resource attribute `deployment.environment` on the metrics |
@@ -201,6 +204,10 @@ Deploy settings (the helm chart, `values-dev.yaml`, lives on the OVH server, not
 4. **Gaia must expose** `POST /api/v1/serviceenrollment`, `GET /api/v1/serviceenrollment/{id}`, `POST /api/v1/token` and `PATCH /api/v1/serviceclient/{id}`. Until it does, Hermes only logs the retry.
 5. **Tuning (optional).** `HERMES_ENROLLMENT_POLL_MS`, `HERMES_IDENTITY_RETRY_MS`, `HERMES_SECRET_ROTATION_MS`: see the Config table.
 6. **Secrets.** The secret, token and poll token are never logged; keep the credential file out of images and backups you share.
+
+## Clock
+
+Hermes is the platform's clock (D-043, Gaia PP-004/PP-005). For every subscriber in `src/contract/clock.js` (today only `gaia`, every second, 500 ms timeout) it posts `POST {GAIA_URL}/api/v1/clocktick` with its service token at each wall-clock boundary of the interval, with the body `{"data": {"type": "clocktick", "attributes": {"subscriber": "gaia", "sequence": 81234, "at": "2026-12-14T18:00:00.000Z", "intervalSeconds": 1}}}`. The sequence counts boundaries since Hermes started, so a lower number means a restart and a gap means skipped ticks. Fire and forget: a failure or timeout is logged as `Hermes clock <name> #<sequence>: failed, ...` with the status only and never retried. At most one tick is in flight per subscriber; a boundary that comes while one is pending is skipped and logged. The Hermes service client needs the `clocktick.create` scope. `src/clock/heartbeat.js` decides when, `src/auth/clock-tick-client.js` posts.
 
 ## Schedules
 

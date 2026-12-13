@@ -132,6 +132,27 @@ test('HERMES_SCHEDULES=off does not read the intervals, and a name given twice o
 	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'constructor=3600' }), /unknown schedule "constructor"/);
 });
 
+test('the clock ticks Gaia every second by default, and is off with HERMES_CLOCK=off', () => {
+	assert.deepEqual(loadConfig({ GAIA_URL: 'http://gaia.test/' }).clock, {
+		enabled: true,
+		subscribers: [{ name: 'gaia', url: 'http://gaia.test/api/v1/clocktick', intervalSeconds: 1, timeoutMs: 500 }]
+	});
+	assert.deepEqual(loadConfig({ HERMES_CLOCK: ' Off ', HERMES_CLOCK_INTERVALS: 'nonsense' }).clock, { enabled: false, subscribers: [] });
+});
+
+test('HERMES_CLOCK_INTERVALS and HERMES_CLOCK_URLS override a subscriber, and a bad entry stops the start', () => {
+	const clock = loadConfig({ HERMES_CLOCK_INTERVALS: 'gaia=5', HERMES_CLOCK_URLS: 'gaia=https://gaia.example/api/v1/clocktick' }).clock;
+	assert.deepEqual(clock.subscribers, [{ name: 'gaia', url: 'https://gaia.example/api/v1/clocktick', intervalSeconds: 5, timeoutMs: 500 }]);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_INTERVALS: 'ares=5' }), /unknown clock subscriber "ares"/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_URLS: 'constructor=http://x.test' }), /unknown clock subscriber "constructor"/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_INTERVALS: 'gaia=0' }), /interval must be 1 to 86400 seconds/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_INTERVALS: 'gaia=86401' }), /interval must be 1 to 86400 seconds/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_INTERVALS: 'gaia' }), /must be name=seconds/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_INTERVALS: 'gaia=1,gaia=2' }), /more than once/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_URLS: 'gaia=gaia.test/clocktick' }), /not an absolute URL/);
+	assert.throws(() => loadConfig({ HERMES_CLOCK_URLS: 'gaia=ftp://gaia.test/clocktick' }), /must be http or https/);
+});
+
 test('telemetry is off by default and takes its endpoint and environment from env', () => {
 	const off = loadConfig({}).telemetry;
 	assert.deepEqual(off, { otlpEndpoint: null, serviceName: 'hermes', environment: 'development', exportIntervalMs: 15000 });

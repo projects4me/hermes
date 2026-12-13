@@ -1,5 +1,6 @@
 const os = require('os');
 const { loadScheduleConfig } = require('./schedules/schedule-config');
+const { loadClockConfig } = require('./clock/clock-config');
 
 const DEV_SECRET = 'hermes-dev-secret';
 const LOCAL_ENVS = ['development', 'test'];
@@ -105,11 +106,13 @@ function loadConfig(env = process.env) {
 		}
 	}
 
+	const gaiaUrl = (env.GAIA_URL || 'http://localhost:8080').replace(/\/$/, '');
+
 	return {
 		nodeEnv,
 		port: positiveInteger(env.PORT, 9000),
 		hermesSecret: hermesSecret || DEV_SECRET,
-		gaiaUrl: (env.GAIA_URL || 'http://localhost:8080').replace(/\/$/, ''),
+		gaiaUrl,
 		corsOrigin: corsOrigin || 'http://localhost:4200',
 		authCacheTtlMs: positiveInteger(env.AUTH_CACHE_TTL_MS, 5 * 60 * 1000),
 		authCacheMaxEntries: positiveInteger(env.AUTH_CACHE_MAX_ENTRIES, 1000),
@@ -122,6 +125,7 @@ function loadConfig(env = process.env) {
 			rotationIntervalMs: positiveInteger(env.HERMES_SECRET_ROTATION_MS, 7 * 24 * 60 * 60 * 1000)
 		},
 		schedules: loadScheduleConfig(env),
+		clock: loadClockConfig(env, gaiaUrl),
 		telemetry: {
 			otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT || null,
 			serviceName: 'hermes',
