@@ -1,6 +1,9 @@
 const { createHermesApp } = require('./app');
 const { createServiceIdentity } = require('./auth/identity-factory');
 const { createScheduleTicker } = require('./schedules/ticker-factory');
+const { createJsonLogger } = require('./telemetry/json-logger');
+const { startMetricsExporter } = require('./telemetry/metrics-exporter');
+const { registerRelayInstruments } = require('./telemetry/relay-instruments');
 
 /**
  * This function composes Hermes the way the process entry runs it: the app,
@@ -8,17 +11,19 @@ const { createScheduleTicker } = require('./schedules/ticker-factory');
  * server listens. The identity never gates the relay (/publish, /health);
  * its token is what socket handshakes are introspected with (D-002). With
  * the identity, Hermes also ticks Gaia's named schedules (D-031) unless
- * `HERMES_SCHEDULES=off`.
+ * `HERMES_SCHEDULES=off`. Logs are JSON lines; with
+ * OTEL_EXPORTER_OTLP_ENDPOINT set, the relay's metrics are pushed over OTLP.
  *
  * @method startHermes
  * @param {Object} config Runtime config from loadConfig
  * @param {Object} [deps]
- * @param {Object} [deps.logger] Logger with info/warn/error (defaults to console)
+ * @param {Object} [deps.logger] Logger with info/warn/error (defaults to the JSON logger)
  * @param {Function} [deps.loadSession] Gaia session loader override
- * @returns {{httpServer: Object, io: Object, serviceIdentity: Object|null, scheduleTicker: Object|null, listening: Promise<void>, stop: Function}}
+ * @param {Object} [deps.metricReader] OTel metric reader override (tests)
+ * @returns {{httpServer: Object, io: Object, serviceIdentity: Object|null, scheduleTicker: Object|null, metrics: Object|null, listening: Promise<void>, stop: Function}}
  * @public
  */
-function startHermes(config, { logger = console, loadSession } = {}) {
+function startHermes(config, { logger = createJsonLogger({ service: 'hermes' }), loadSession, metricReader } = {}) {
 	const serviceIdentity = createServiceIdentity(config, logger);
 	const scheduleTicker = createScheduleTicker(config, serviceIdentity, logger);
 	const appOptions = {
@@ -29,7 +34,18 @@ function startHermes(config, { logger = console, loadSession } = {}) {
 	if (loadSession) {
 		appOptions.loadSession = loadSession;
 	}
-	const { httpServer, io } = createHermesApp(appOptions);
+	const { httpServer, io, counters } = createHermesApp(appOptions);
+	let metrics = null;
+	try {
+		metrics = startMetricsExporter(
+			config.telemetry,
+			(meter) => registerRelayInstruments(meter, { counters, io }),
+			{ reader: metricReader }
+		);
+	} catch (error) {
+		// Telemetry never takes the relay down.
+		logger.error('Hermes metrics export failed to start', error);
+	}
 
 	const listening = new Promise((resolve) => {
 		httpServer.listen(config.port, () => {
@@ -38,6 +54,9 @@ function startHermes(config, { logger = console, loadSession } = {}) {
 				serviceIdentity.start();
 			} else {
 				logger.info('Hermes service identity is off (HERMES_CREDENTIAL_FILE is not set): socket handshakes are refused, they need its token for introspection');
+			}
+			if (!metrics) {
+				logger.info('Hermes metrics export is off (OTEL_EXPORTER_OTLP_ENDPOINT is not set)');
 			}
 			if (scheduleTicker) {
 				scheduleTicker.start();
@@ -49,10 +68,11 @@ function startHermes(config, { logger = console, loadSession } = {}) {
 	});
 
 	/**
-	 * This function stops the identity and schedule timers and closes the server.
+	 * This function stops the identity and schedule timers and the metrics
+	 * export, and closes the server.
 	 *
 	 * @method stop
-	 * @param {Function} [done] Called once the server is closed
+	 * @param {Function} [done] Called once the server is closed and the metrics are flushed
 	 * @returns {void}
 	 * @public
 	 */
@@ -63,14 +83,19 @@ function startHermes(config, { logger = console, loadSession } = {}) {
 		if (scheduleTicker) {
 			scheduleTicker.stop();
 		}
+		const flushed = metrics
+			? metrics.shutdown().catch((error) => logger.error('Hermes metrics shutdown failed', error))
+			: Promise.resolve();
 		io.close(() => {
-			if (done) {
-				done();
-			}
+			flushed.then(() => {
+				if (done) {
+					done();
+				}
+			});
 		});
 	}
 
-	return { httpServer, io, serviceIdentity, scheduleTicker, listening, stop };
+	return { httpServer, io, serviceIdentity, scheduleTicker, metrics, listening, stop };
 }
 
 module.exports = { startHermes };

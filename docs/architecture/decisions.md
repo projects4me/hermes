@@ -427,6 +427,15 @@ are out of scope here.
 | Rationale | Gaia D-017: an API client's write is a normal edit under its own authority, so it goes through the one process that holds the live Yjs state and saves with the writer's own token (Gaia D-003), never around it by writing `Doccontent`. Reusing the person's access check and the restore's diff keeps one access rule and one way of changing a live doc. |
 | Implications | gaia-mcp (adt-5555) is the first client. The route lives under `/api/`, beside Gaia's `/internal/`; the router answers 404/405 under both. markdown-it 14.1.0 is a new direct dependency (14, not 15, whose `entities` needs Node 20.19 while the image runs Node 18). On the server `@tiptap/html` parses with zeed-dom, which loses `<pre><code class="language-…">`; the languages are read from the HTML and set in document order (`src/content-write/code-languages.js`). Any answer but 200 leaves the doc as it was, so a retry cannot land twice; only a 200 lost on the way back can make an `append` retry land twice. |
 
+### D-042 — JSON log lines, OTLP metrics and the publish's trace id as correlation id
+
+| | |
+|---|---|
+| Status | Accepted (ah-5610, Gaia Process Platform — Observability, PP-007 phase 2); no change to the envelope or the events |
+| Decision | The relay (`src/start-hermes.js`) logs through `src/telemetry/json-logger.js`: one JSON object per line with `ts`, `level`, `msg`, `service: "hermes"`, `correlation_id` and the caller's fields. Values under keys containing `key`, `password`, `secret`, `token` or `payload` are redacted at any depth (`src/telemetry/redact.js`). `POST /publish` takes the trace id of a valid W3C `traceparent` header, else of `meta.traceparent`, as the `correlation_id` of its log lines (`src/telemetry/trace-context.js`); without one the field is null. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, an OTel MeterProvider (resource `service.name=hermes`, `deployment.environment`) pushes the `src/metrics.js` counters as observable counters (`p4m_hermes_auth_total{result}`, `p4m_hermes_publish_total{result}`, …, `src/telemetry/relay-instruments.js`) and the gauges `p4m_hermes_sockets_connected` and `p4m_hermes_rooms` over OTLP/HTTP; unset, nothing is exported and the OTel packages are not loaded. `GET /health` is unchanged. |
+| Rationale | One log format and one metrics path across Gaia, Hermes and Ares let the collector, Loki and Grafana read every service the same way, and a publish's lines can be found by the id Gaia returned. Observable counters read the existing in-memory buckets, so the relay code counts as before and `/health` keeps its numbers. |
+| Implications | New dependencies `@opentelemetry/api`, `@opentelemetry/sdk-metrics`, `@opentelemetry/resources` (2.x) and `@opentelemetry/exporter-metrics-otlp-http` (0.223.x): the 3.x / 0.3xx lines need Node 22.15 while the image runs Node 18. No spans are created and no trace is exported (Tempo is out of scope). The collab server keeps its own logger (separate issue). |
+
 ---
 
 ## Open questions

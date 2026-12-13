@@ -131,3 +131,17 @@ test('HERMES_SCHEDULES=off does not read the intervals, and a name given twice o
 	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'docs.reconcile=3600,docs.reconcile=7200' }), /more than once/);
 	assert.throws(() => loadConfig({ HERMES_SCHEDULE_INTERVALS: 'constructor=3600' }), /unknown schedule "constructor"/);
 });
+
+test('telemetry is off by default and takes its endpoint and environment from env', () => {
+	const off = loadConfig({}).telemetry;
+	assert.deepEqual(off, { otlpEndpoint: null, serviceName: 'hermes', environment: 'development', exportIntervalMs: 15000 });
+
+	const on = loadConfig({
+		NODE_ENV: 'test',
+		OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otel-collector:4318',
+		DEPLOYMENT_ENVIRONMENT: 'local',
+		OTEL_METRIC_EXPORT_INTERVAL: '5000'
+	}).telemetry;
+	assert.deepEqual(on, { otlpEndpoint: 'http://otel-collector:4318', serviceName: 'hermes', environment: 'local', exportIntervalMs: 5000 });
+	assert.equal(loadConfig({ NODE_ENV: 'test' }).telemetry.environment, 'test');
+});
