@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # Documents live in the pod's memory: never run an old and a new pod side by side.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}
+      annotations:
+        # A new value on every upgrade, so each deploy restarts the pod and pulls the moving tag again.
+        deployedAt: "{{ now | unixEpoch }}"
+    spec:
+      containers:
+      - name: {{ .Release.Name }}
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        envFrom:
+          - secretRef:
+              name: {{ .Values.secretName }}
+        env:
+          - name: COLLAB_PORT
+            value: {{ .Values.port | quote }}
+          {{- range .Values.env }}
+          - name: {{ .name }}
+            value: {{ .value | quote }}
+          {{- end }}
+        ports:
+        - containerPort: {{ .Values.port }}
+        # No HTTP health route: any path that isn't an API route is answered by Hocuspocus, so check the port.
+        readinessProbe:
+          tcpSocket:
+            port: {{ .Values.port }}
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: {{ .Values.port }}
+          initialDelaySeconds: 10
+          periodSeconds: 20
+        {{- with .Values.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}

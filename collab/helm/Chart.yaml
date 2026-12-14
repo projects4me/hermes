@@ -1,0 +1,6 @@
+apiVersion: v2
+name: collab
+description: The Projects4Me docs collab server (Hocuspocus/Yjs, hermes/collab)
+type: application
+version: 0.1.0
+appVersion: "dev"

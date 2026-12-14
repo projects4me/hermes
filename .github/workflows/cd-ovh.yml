@@ -4,43 +4,64 @@ on:
   pull_request:
     types:
       - closed
-  workflow_run:
-    workflows: ["Run Hermes test cases"]
-    types: 
-      - completed
     branches:
       - dev
+  # Redeploy dev by hand (Actions → Run workflow on dev), without a PR.
+  workflow_dispatch:
+
+# The relay and the collab server deploy in separate jobs: one failing leaves the other deployed, and each job holds
+# its own concurrency group. The groups are on the jobs, after their `if`, so a skipped run (a PR closed without
+# merging) never joins a group and cannot replace a pending deploy.
 
 jobs:
-  Build-and-Test:
+  Relay:
+    # A PR closed without merging must not build or deploy its branch.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    # One relay deploy at a time: a manual run and a merge must not race on the release.
+    concurrency:
+      group: deploy-hermes-dev
+      cancel-in-progress: false
+    # GITHUB_TOKEN pushes the image to GHCR.
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout to Repository
         uses: actions/checkout@v3
 
-      - name: Set up source and target branch name
+      - name: Set up the image tag
         run: |
-          echo "SOURCE_BRANCH=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
-          echo "TARGET_BRANCH=${GITHUB_BASE_REF}" >> $GITHUB_ENV
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # A manual run deploys the branch it was started on; its images are tagged with the commit.
+            if [ "$GITHUB_REF_NAME" != dev ]; then
+              echo "Run this workflow on dev, not $GITHUB_REF_NAME" >&2
+              exit 1
+            fi
+            echo "SOURCE_BRANCH=sha-${GITHUB_SHA::7}" >> $GITHUB_ENV
+          else
+            echo "SOURCE_BRANCH=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
+          fi
 
-      - name: Login to Docker Hub
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push the relay
         uses: docker/build-push-action@v6
         with:
           push: true
           tags: |
-            rananoman/hermes:${{ env.SOURCE_BRANCH }}
-            rananoman/hermes:dev-latest
+            ghcr.io/projects4me/hermes:${{ env.SOURCE_BRANCH }}
+            ghcr.io/projects4me/hermes:dev-latest
           context: .
           file: docker/dev/Dockerfile
 
-      - name: Deploy
+      - name: Deploy the relay
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.OVH_HOST }}
@@ -50,3 +71,108 @@ jobs:
           script: |
             cd ${{ secrets.OVH_HERMES_HELM_PATH }}
             helm --kubeconfig ${{ secrets.KUBECONFIG_PATH }} upgrade hermes . -f values-dev.yaml
+
+  Collab:
+    # A PR closed without merging must not build or deploy its branch.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    # One collab deploy at a time: a manual run and a merge must not race on the release.
+    concurrency:
+      group: deploy-collab-dev
+      cancel-in-progress: false
+    # GITHUB_TOKEN pushes the image to GHCR.
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout to Repository
+        uses: actions/checkout@v3
+
+      - name: Set up the image tag
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # A manual run deploys the branch it was started on; its images are tagged with the commit.
+            if [ "$GITHUB_REF_NAME" != dev ]; then
+              echo "Run this workflow on dev, not $GITHUB_REF_NAME" >&2
+              exit 1
+            fi
+            echo "SOURCE_BRANCH=sha-${GITHUB_SHA::7}" >> $GITHUB_ENV
+          else
+            echo "SOURCE_BRANCH=${GITHUB_HEAD_REF}" >> $GITHUB_ENV
+          fi
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the collab server
+        uses: docker/build-push-action@v6
+        with:
+          push: true
+          tags: |
+            ghcr.io/projects4me/collab:${{ env.SOURCE_BRANCH }}
+            ghcr.io/projects4me/collab:dev-latest
+          context: collab
+          file: collab/Dockerfile
+
+      # The collab chart lives in this repo (collab/helm): copy it over the server's folder on every deploy, so the
+      # server copy is never edited by hand. templates/ is cleared first, so a template removed here is gone there too.
+      - name: Clear the server's collab templates
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.OVH_HOST }}
+          username: ${{ secrets.OVH_USERNAME }}
+          key: ${{ secrets.OVH_KEY }}
+          port: ${{ secrets.OVH_PORT }}
+          script: |
+            set -e
+            dir='${{ secrets.OVH_COLLAB_HELM_PATH }}'
+            case "$dir" in
+              /*/*) rm -rf "$dir/templates" ;;
+              *) echo "OVH_COLLAB_HELM_PATH must be an absolute folder below /, not '$dir'" >&2; exit 1 ;;
+            esac
+
+      - name: Copy the collab chart
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.OVH_HOST }}
+          username: ${{ secrets.OVH_USERNAME }}
+          key: ${{ secrets.OVH_KEY }}
+          port: ${{ secrets.OVH_PORT }}
+          source: collab/helm
+          target: ${{ secrets.OVH_COLLAB_HELM_PATH }}
+          strip_components: 2
+          overwrite: true
+
+      - name: Deploy the collab server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          COLLAB_SECRET: ${{ secrets.COLLAB_SECRET }}
+        with:
+          host: ${{ secrets.OVH_HOST }}
+          username: ${{ secrets.OVH_USERNAME }}
+          key: ${{ secrets.OVH_KEY }}
+          port: ${{ secrets.OVH_PORT }}
+          envs: COLLAB_SECRET
+          script: |
+            set -e
+            # Deploy secrets live in GitHub; write them to the k8s Secret the chart reads (envFrom collab-cd-secrets)
+            # before the upgrade. The value goes through stdin, never a command line, and is never echoed. A failed create
+            # leaves apply with no input, which fails the step (no pipefail: the login shell may be dash).
+            : "${COLLAB_SECRET:?the COLLAB_SECRET secret is not available to this workflow}"
+            # The host runs k3s: kubectl is the k3s subcommand there (an interactive alias, not on this shell's PATH).
+            if command -v kubectl >/dev/null 2>&1; then KUBECTL=kubectl
+            elif command -v k3s >/dev/null 2>&1; then KUBECTL="k3s kubectl"
+            else echo "neither kubectl nor k3s found on the deploy host" >&2; exit 1; fi
+            printf 'COLLAB_SECRET=%s\n' "$COLLAB_SECRET" \
+              | $KUBECTL --kubeconfig ${{ secrets.KUBECONFIG_PATH }} create secret generic collab-cd-secrets \
+                  --from-env-file=/dev/stdin --dry-run=client -o yaml \
+              | $KUBECTL --kubeconfig ${{ secrets.KUBECONFIG_PATH }} apply -f -
+            cd '${{ secrets.OVH_COLLAB_HELM_PATH }}'
+            # --wait: the run fails when the pod never gets ready (bad secret, image pull); --atomic rolls that back.
+            helm --kubeconfig ${{ secrets.KUBECONFIG_PATH }} upgrade --install collab . -f values-dev.yaml \
+              --wait --timeout 5m --atomic
