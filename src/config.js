@@ -1,5 +1,4 @@
 const os = require('os');
-const { loadScheduleConfig } = require('./schedules/schedule-config');
 const { loadClockConfig } = require('./clock/clock-config');
 
 const DEV_SECRET = 'hermes-dev-secret';
@@ -124,7 +123,6 @@ function loadConfig(env = process.env) {
 			retryDelayMs: positiveInteger(env.HERMES_IDENTITY_RETRY_MS, 60000),
 			rotationIntervalMs: positiveInteger(env.HERMES_SECRET_ROTATION_MS, 7 * 24 * 60 * 60 * 1000)
 		},
-		schedules: loadScheduleConfig(env),
 		clock: loadClockConfig(env, gaiaUrl),
 		telemetry: {
 			otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT || null,

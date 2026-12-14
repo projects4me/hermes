@@ -21,7 +21,6 @@ const {
 const { validateEventEnvelope } = require('./envelope');
 const { validateIntentsSet } = require('./intents');
 const { validationErrors } = require('./errors');
-const { SCHEDULE_ALLOWLIST } = require('./schedules');
 const { CLOCK_SUBSCRIBERS } = require('./clock');
 
 module.exports = {
@@ -43,6 +42,5 @@ module.exports = {
 	validateIntentsSet,
 	validateEventEnvelope,
 	validationErrors,
-	SCHEDULE_ALLOWLIST,
 	CLOCK_SUBSCRIBERS
 };
