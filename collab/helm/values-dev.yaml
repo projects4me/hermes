@@ -1,0 +1,41 @@
+# Deployed by .github/workflows/cd-ovh.yml: CD copies this chart to OVH_COLLAB_HELM_PATH and runs
+# `helm upgrade --install collab . -f values-dev.yaml`. Change settings here, never on the server.
+# COLLAB_SECRET is not here: CD writes it from the GitHub secret into the Secret collab-cd-secrets.
+
+image:
+  repository: ghcr.io/projects4me/collab
+  pullPolicy: Always
+  tag: dev-latest
+
+# Open documents are held in memory: one pod only, and an old pod stops before a new one starts.
+replicaCount: 1
+
+port: 1234
+
+service:
+  type: ClusterIP
+  port: 1234
+
+ingress:
+  enabled: true
+  host: collab.projects4.me
+  path: /
+  pathType: Prefix
+  port: 1234
+  tls:
+    enabled: true
+    issuer: letsencrypt
+
+# Non-secret settings (collab/README.md "Configuration").
+env:
+  - name: NODE_ENV
+    value: production
+  - name: GAIA_URL
+    # The public host: the in-cluster Gaia Service name on the server is not verified yet; switch once it is.
+    value: https://devapi.projects4.me
+  - name: COLLAB_ALLOWED_ORIGINS
+    value: https://prom.projects4.me
+
+secretName: collab-cd-secrets
+
+resources: {}
