@@ -454,6 +454,15 @@ are out of scope here.
 | Rationale | Gaia keeps schedules as data and runs `docs.reconcile` from its own system schedule (agaia-5676), woken by the heartbeat. Hermes' second clock path and its copy of the schedule names are no longer needed, which removes the allowlist drift D-031 had to check in CI. |
 | Implications | The heartbeat is safe with several replicas: every replica ticks and Gaia records one tick per aligned slot. The `scheduletick.create` scope is no longer used; an existing client may drop it. Setting `HERMES_SCHEDULES` or `HERMES_SCHEDULE_INTERVALS` has no effect. Hermes must be deployed with or after the Gaia change that moves `docs.reconcile` into its own schedules (agaia-5676, done), and before Gaia drops the `scheduletick` resource. |
 
+### D-045 — `workflow.run.started` is a project-scoped event
+
+| | |
+|---|---|
+| Status | Accepted (ah-5867, Prometheus idea *Integration Observability*, Hermes doc *Process Platform — Hermes run, job and completion events* section 2); ships linked with the Gaia change that publishes it |
+| Decision | `EVENT_ALLOWLIST` carries `workflow.run.started` (`src/contract/names.js`). Like `workflow.run.finished` (D-026) it is a plain project event: `projectId` is the run's project id, so `/publish` and socket intents apply the member check of D-008, with no user, runtime or service scope. The payload is ids only; its fields are defined by Gaia. |
+| Rationale | Prometheus shows that an automation is running on a record, and needs the start as well as the finish. Project members already subscribe through the member check of D-008, so the event needs no new scope or policy. The drift check against Gaia's event registry keeps both lists in step. |
+| Implications | Project members may subscribe; non-members get `project_not_authorized`. Gaia's `EventNames.php` and `events.json` must carry the name in the linked change. Other events in the doc are out of scope. |
+
 ---
 
 ## Open questions
