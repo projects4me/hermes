@@ -463,6 +463,15 @@ are out of scope here.
 | Rationale | Prometheus shows that an automation is running on a record, and needs the start as well as the finish. Project members already subscribe through the member check of D-008, so the event needs no new scope or policy. The drift check against Gaia's event registry keeps both lists in step. |
 | Implications | Project members may subscribe; non-members get `project_not_authorized`. Gaia's `EventNames.php` and `events.json` must carry the name in the linked change. Other events in the doc are out of scope. |
 
+### D-046 — `agent.retry.requested` is a user-scoped and runtimes-scoped event
+
+| | |
+|---|---|
+| Status | Accepted (ah-5884, Gaia agent runtime requirement AR-004); ships linked with the Gaia change that publishes it (Gaia registers the name in `app/metadata/events.php`) |
+| Decision | `EVENT_ALLOWLIST`, `USER_SCOPED_EVENTS` and `RUNTIME_SCOPED_EVENTS` carry `agent.retry.requested` (`src/contract/names.js`), with the same scopes as `workflow.agent.run.requested` (D-017, D-020): `projectId` is `user:<agentUserId>` or `runtimes`. The envelope is unchanged; `meta` carries the ids `blockId`, `issueId`, `agentId` and `attempt`; Hermes only checks that `meta` is an object, Gaia owns those shapes. |
+| Rationale | After a timed retry Gaia asks the runtime that serves the agent to re-run the issue. It is the same kind of request as an agent run, so it takes the same scopes and policy, with no new rule. |
+| Implications | Only the agent's own socket or a runtime service socket may subscribe; users, other agents and project scopes get `project_not_authorized`. Gaia's `EventNames.php` and `events.json` must carry the name in the linked change. |
+
 ---
 
 ## Open questions

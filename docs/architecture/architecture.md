@@ -119,13 +119,14 @@ Allowlisted `eventName` values:
 - `conversation.created`
 - `notification.created`
 - `workflow.agent.run.requested`
+- `agent.retry.requested`
 
 `revision` is a nonnegative integer and must be greater than the last accepted
 revision on that socket. There may be at most 100 intents. Hermes checks every
 `projectId` against the authenticated socket's memberships (or
 `user:<socketUserId>` for the user-scoped events `notification.created` and
 `workflow.agent.run.requested`). A runtime socket may only set
-`{ "projectId": "runtimes", "eventName": "workflow.agent.run.requested" }`, and
+`{ "projectId": "runtimes", "eventName": "workflow.agent.run.requested" }` or the same with `agent.retry.requested` (D-046), and
 no other socket may use the `runtimes` scope (D-020). A service socket may only
 set its kind's service-scoped events on `service:<serviceKind>` (for Ares:
 `{ "projectId": "service:ares", "eventName": "search.semantic.changed" }`), and
@@ -255,7 +256,7 @@ Constraints: **no Gaia**, **no Prometheus**, stub the Gaia session loader.
 | Reconnect | New socket starts at revision `-1`; same revision can be sent again |
 | Disconnect | Closed socket leaves rooms; remaining socket still receives |
 | User-scoped notifications | `notification.created` with `user:<id>` reaches only that user |
-| User-scoped agent runs | `workflow.agent.run.requested` with `user:<agentUserId>` reaches only that user; a project scope is `project_not_authorized` |
+| User-scoped agent runs | `workflow.agent.run.requested` and `agent.retry.requested` with `user:<agentUserId>` reaches only that user; a project scope is `project_not_authorized` |
 | Foreign user scope | Intent `user:<otherId>` is `project_not_authorized` |
 
 ### Unit tests
@@ -271,7 +272,7 @@ Constraints: **no Gaia**, **no Prometheus**, stub the Gaia session loader.
 | `tests/auth/session-cache.test.js` | TTL expiry, max-entry eviction, entries bounded by token `exp`, per-user eviction |
 | `tests/auth/gaia-session.test.js` | Introspection call with the service token; user, agent, delegated, service (with `serviceKind`) and inactive answers; no service token |
 | `tests/auth/socket-session-policy.test.js` | User, agent and runtime service sessions accepted; other service, expired and userless refused |
-| `tests/socket/auth.test.js` | Handshakes against the stub Gaia introspection: active, inactive, non-runtime service refused, runtime token receives `workflow.agent.run.requested` on `runtimes`, runtime refused other intents, user and agent refused `runtimes`, ares token receives `search.semantic.changed` on `service:ares` and is refused other intents, user, agent and runtime refused `service:ares`, no service token, expiry disconnect, cache bounded by `exp` |
+| `tests/socket/auth.test.js` | Handshakes against the stub Gaia introspection: active, inactive, non-runtime service refused, runtime token receives `workflow.agent.run.requested` and `agent.retry.requested` on `runtimes` (user refused), runtime refused other intents, user and agent refused `runtimes`, ares token receives `search.semantic.changed` on `service:ares` and is refused other intents, user, agent and runtime refused `service:ares`, no service token, expiry disconnect, cache bounded by `exp` |
 | `tests/socket/access-recheck.test.js` | `user.access.changed`: membership removal (room left), disabled user (disconnect, cache evicted), unchanged access (no effect), Gaia unreachable (disconnect), other events ignored |
 | `tests/config.test.js` | Production secret/CORS requirements, origin option, identity env |
 | `tests/auth/service-identity.test.js` | Enrollment (token and user code), restart with stored credential, token refresh, rotation, retries; against an in-process stub Gaia (`tests/support/stub-gaia.js`) |

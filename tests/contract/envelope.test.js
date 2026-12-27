@@ -99,6 +99,23 @@ test('the runtimes scope is accepted on /publish for workflow.agent.run.requeste
 	assert.equal(validateEventEnvelope({ ...envelope, eventName: 'issue.created' }), false);
 });
 
+test('the runtimes scope is accepted on /publish for agent.retry.requested', () => {
+	const envelope = {
+		schemaVersion: 1,
+		eventId: 'event-retry-1',
+		eventName: 'agent.retry.requested',
+		occurredAt: '2026-12-27T10:00:00Z',
+		projectId: 'runtimes',
+		resource: { type: 'agentBlock', id: 'block-1' },
+		actorId: null,
+		changes: {},
+		meta: { blockId: 'block-1', issueId: 'issue-1', agentId: 'agent-1', attempt: 2 }
+	};
+	assert.equal(validateEventEnvelope(envelope), true);
+	assert.equal(validateEventEnvelope({ ...envelope, projectId: 'user:agent-1' }), true);
+	assert.equal(validateEventEnvelope({ ...envelope, eventName: 'issue.created' }), false);
+});
+
 test('search.semantic.changed is accepted on /publish on the ares service scope only', () => {
 	const envelope = {
 		schemaVersion: 1,

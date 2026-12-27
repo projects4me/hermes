@@ -211,6 +211,49 @@ test('a runtime service token receives workflow.agent.run.requested on the runti
 	assert.deepEqual(await received, runRequest());
 });
 
+function retryRequest() {
+	return {
+		schemaVersion: 1,
+		eventId: 'event-retry-1',
+		eventName: 'agent.retry.requested',
+		occurredAt: '2026-12-27T10:00:00Z',
+		projectId: 'runtimes',
+		resource: { type: 'agentBlock', id: 'block-1' },
+		actorId: null,
+		changes: {},
+		meta: { blockId: 'block-1', issueId: 'issue-1', agentId: 'agent-1', attempt: 2 }
+	};
+}
+
+test('agent.retry.requested reaches a subscribed runtime and nobody else', async (t) => {
+	const { gaia, baseUrl } = await startHermes(t);
+	gaia.introspects('runtime-token', serviceAnswer());
+	gaia.introspects('user-token', activeAnswer());
+
+	const runtime = await connect(t, baseUrl, 'runtime-token');
+	const retryIntent = { projectId: 'runtimes', eventName: 'agent.retry.requested' };
+	const ack = await runtime.emitWithAck('intents:set', { protocolVersion: 1, revision: 0, intents: [retryIntent] });
+	assert.deepEqual(ack.accepted, [retryIntent]);
+
+	const user = await connect(t, baseUrl, 'user-token');
+	const userAck = await user.emitWithAck('intents:set', { protocolVersion: 1, revision: 0, intents: [retryIntent] });
+	assert.deepEqual(userAck.accepted, []);
+	assert.equal(userAck.rejected[0].reason, 'project_not_authorized');
+	let userReceived = false;
+	user.on('domain:event', () => { userReceived = true; });
+
+	const received = new Promise((resolve) => runtime.once('domain:event', resolve));
+	const response = await fetch(`${baseUrl}/publish`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json', 'X-Hermes-Secret': 'test-secret' },
+		body: JSON.stringify(retryRequest())
+	});
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).subscribers, 1);
+	assert.deepEqual(await received, retryRequest());
+	assert.equal(userReceived, false);
+});
+
 test('a runtime service token is refused project, user and other runtimes intents', async (t) => {
 	const { gaia, baseUrl } = await startHermes(t);
 	gaia.introspects('runtime-token', serviceAnswer({ projectIds: ['project-1'] }));
