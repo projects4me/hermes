@@ -49,6 +49,7 @@ const EVENT_ALLOWLIST = Object.freeze([
 	'doc.updated',
 	'doc.deleted',
 	'workflow.agent.run.requested',
+	'agent.retry.requested',
 	'user.access.changed',
 	'user.mentioned',
 	'workflow.run.started',
@@ -73,6 +74,7 @@ const EVENT_ALLOWLIST = Object.freeze([
 const USER_SCOPED_EVENTS = new Set([
 	'notification.created',
 	'workflow.agent.run.requested',
+	'agent.retry.requested',
 	'user.access.changed',
 	'user.mentioned',
 	'chatroom.created',
@@ -129,7 +131,8 @@ const RUNTIME_SERVICE_KIND = 'runtime';
  * @public
  */
 const RUNTIME_SCOPED_EVENTS = new Set([
-	'workflow.agent.run.requested'
+	'workflow.agent.run.requested',
+	'agent.retry.requested'
 ]);
 
 /**

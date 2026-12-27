@@ -40,6 +40,7 @@ test('event allowlist is the exact approved contract', () => {
 		'doc.updated',
 		'doc.deleted',
 		'workflow.agent.run.requested',
+		'agent.retry.requested',
 		'user.access.changed',
 		'user.mentioned',
 		'workflow.run.started',
@@ -57,6 +58,7 @@ test('user-scoped events are the exact approved set', () => {
 	assert.deepEqual([...USER_SCOPED_EVENTS], [
 		'notification.created',
 		'workflow.agent.run.requested',
+		'agent.retry.requested',
 		'user.access.changed',
 		'user.mentioned',
 		'chatroom.created',
@@ -67,9 +69,9 @@ test('user-scoped events are the exact approved set', () => {
 	]);
 });
 
-test('the runtimes scope carries workflow.agent.run.requested only', () => {
+test('the runtimes scope carries the agent run and retry requests only', () => {
 	assert.equal(RUNTIMES_SCOPE, 'runtimes');
-	assert.deepEqual([...RUNTIME_SCOPED_EVENTS], ['workflow.agent.run.requested']);
+	assert.deepEqual([...RUNTIME_SCOPED_EVENTS], ['workflow.agent.run.requested', 'agent.retry.requested']);
 });
 
 test('userIdFromScope returns the user id of a user scope only', () => {

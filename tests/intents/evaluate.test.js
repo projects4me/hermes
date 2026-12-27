@@ -184,6 +184,46 @@ test('a runtime socket may subscribe to workflow.agent.run.requested on the runt
 	assert.deepEqual([...result.nextState.rooms], [compositeRoom('runtimes', AGENT_RUN_EVENT)]);
 });
 
+const AGENT_RETRY_EVENT = 'agent.retry.requested';
+
+test('agent.retry.requested takes the same scopes as the agent run request', () => {
+	const accepted = evaluateIntentSet(
+		{ protocolVersion: 1, revision: 0, intents: [{ projectId: 'user:agent-1', eventName: AGENT_RETRY_EVENT }] },
+		{ revision: -1, rooms: new Set() },
+		['project-1'],
+		'agent-1'
+	);
+	assert.equal(accepted.ack.rejected.length, 0);
+	assert.deepEqual([...accepted.nextState.rooms], [compositeRoom('user:agent-1', AGENT_RETRY_EVENT)]);
+
+	const rejected = evaluateIntentSet(
+		{
+			protocolVersion: 1,
+			revision: 0,
+			intents: [
+				{ projectId: 'user:agent-2', eventName: AGENT_RETRY_EVENT },
+				{ projectId: 'project-1', eventName: AGENT_RETRY_EVENT }
+			]
+		},
+		{ revision: -1, rooms: new Set() },
+		['project-1'],
+		'agent-1'
+	);
+	assert.equal(rejected.ack.accepted.length, 0);
+	assert.deepEqual(rejected.ack.rejected.map((r) => r.reason),
+		['project_not_authorized', 'project_not_authorized']);
+
+	const runtime = evaluateIntentSet(
+		{ protocolVersion: 1, revision: 0, intents: [{ projectId: 'runtimes', eventName: AGENT_RETRY_EVENT }] },
+		{ revision: -1, rooms: new Set() },
+		[],
+		null,
+		'runtime'
+	);
+	assert.equal(runtime.ack.rejected.length, 0);
+	assert.deepEqual([...runtime.nextState.rooms], [compositeRoom('runtimes', AGENT_RETRY_EVENT)]);
+});
+
 test('a runtime socket is refused every other intent', () => {
 	const result = evaluateIntentSet(
 		{
