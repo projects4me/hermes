@@ -51,6 +51,7 @@ const EVENT_ALLOWLIST = Object.freeze([
 	'workflow.agent.run.requested',
 	'user.access.changed',
 	'user.mentioned',
+	'workflow.run.started',
 	'workflow.run.finished',
 	'search.semantic.changed',
 	'chatroom.created',

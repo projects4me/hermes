@@ -42,6 +42,7 @@ test('event allowlist is the exact approved contract', () => {
 		'workflow.agent.run.requested',
 		'user.access.changed',
 		'user.mentioned',
+		'workflow.run.started',
 		'workflow.run.finished',
 		'search.semantic.changed',
 		'chatroom.created',
@@ -94,6 +95,13 @@ test('serviceKindFromScope returns the service kind of a service scope only', ()
 	assert.equal(serviceKindFromScope('service:'), null);
 	assert.equal(serviceKindFromScope('user:42'), null);
 	assert.equal(serviceKindFromScope(undefined), null);
+});
+
+test('workflow.run.started is project-scoped: not user, runtime or service scoped', () => {
+	assert.equal(EVENT_ALLOWLIST.includes('workflow.run.started'), true);
+	assert.equal(USER_SCOPED_EVENTS.has('workflow.run.started'), false);
+	assert.equal(RUNTIME_SCOPED_EVENTS.has('workflow.run.started'), false);
+	assert.equal(isServiceScopedEvent('workflow.run.started'), false);
 });
 
 test('workflow.run.finished is project-scoped: not user, runtime or service scoped', () => {
